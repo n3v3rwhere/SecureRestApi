@@ -1,3 +1,13 @@
+# Import datetime and timedelta to calculate token expiration times.
+from datetime import datetime, timedelta, timezone
+
+# Import jwt from python-jose to encode and decode JSON Web Tokens.
+from jose import JWTError, jwt
+
+# Import application settings containing the JWT secret key,
+# signing algorythm and access-token expiration configuration.
+from app.core.config import settings
+
 # Import CryptContext from Passlib.
 # CryptContext provides a unified interface for password hashing
 # and verification. It also manages password-hashing algorythms
@@ -79,3 +89,91 @@ def verify_password(
     # Compare the submitted password with the stored hash.
     # Passlib handles the salt and bcrypt verification internally.
     return pwd_context.verify(plain_password, hashed_password)
+
+
+def create_access_token(
+    data: dict,
+    expires_delta: timedelta | None = None,
+) -> str:
+    """
+    Create a signed JWT access token.
+
+    The token contains the provided claims aand an expiiration timestamp.
+    Its signed using the application's configured secret key
+    and signing algorythm.
+
+    Args:
+        data: Dictionary containing the claims to include in the token.
+              For authentication, this should include the user's identity.
+        expires_delta: Optional custom token lifetime.
+                       If omitted, the configured default expiration time is used.
+
+    Returns:
+        str:  A signed JWT access token.
+    """
+
+    # Create a cope of the input dictionary.
+    # This prevents modifications to the caller's oroginal dictionary.
+    to_encode = data.copy()
+
+    # Calculate the expiration timestamp.
+    # Use the custom expiration duration when provided.
+    # Otherwise, use the application's configured default.
+    if expires_delta is not None:
+        expire = datetime.now(timezone.utc) + expires_delta
+    else:
+        expire = datetime.now(timezone.utc) + timedelta(
+            minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES
+        )
+
+    # Add the expiration claim to the token payload.
+    # JWT uses the "exp" claim to datetime when a token expires.
+    to_encode.update({"exp": expire})
+
+    # Encode and sign the token usiing the configured secret key
+    # and signing algorythm.
+    encoded_jwt = jwt.encode(
+        to_encode,
+        settings.SECRET_KEY,
+        algorithm=settings.ALGORITHM,
+    )
+
+    return encoded_jwt
+
+
+def decode_access_token(token: str) -> dict | None:
+    """
+    Decode and validate a JWT access token.
+
+    The function verifies the token's ssignature and expiration.
+    Invalid, expired or incorrectly signed tokens are rejected.
+
+    Args:
+        token: JWT access token supplied by the client.
+
+    Returns:
+        dict | None:
+            The decoded token payload when validation secceeds.
+            None when the token is invalid or expired.
+
+    """
+
+    try:
+        # Deecode the JWT using the same secret key and algorythm
+        # that were used when creating the token.
+        # python-jose automatically validates the token sinature
+        # and expiration claim.
+        payload = jwt.decode(
+            token,
+            settings.SECRET_KEY,
+            algorithms=[settings.ALGORITHM],
+        )
+
+        return payload
+
+    except JWTError:
+        # JWTError covers invalid signatures, expired tokens,
+        # malformed tokens and other JWT validation failures.
+        # Returning None allows authentication dependencies
+        # to handle invalid tokens without expossing internal errors.
+        return None

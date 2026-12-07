@@ -4,6 +4,20 @@ import pytest
 # Import the password hashing and verification functions.
 from app.core.security import hash_password, verify_password
 
+# Import timedelta to create tokens with custom expiration durations.
+from datetime import timedelta
+
+# Import jwt to generate a token with an invalid signature for testinng.
+from jose import jwt
+
+# Import application settings to access the configured JWT secret key
+# and signing algorithm.
+from app.core.config import settings
+
+#  Import the JWT crreation and decoding functions.
+from app.core.security import create_access_token, decode_access_token
+
+
 
 def test_hash_password_returns_hash():
     """
@@ -100,3 +114,143 @@ def test_hash_password_rejects_unicode_password_over_72_bytes():
 
     with pytest.raises(ValueError, match="72 bytes"):
         hash_password(password)
+
+
+def test_create_access_token_returns_string():
+    """
+    Verify that create_access_token returns a JWT string.
+    """
+
+    # Define the token payload.
+    # The sub claim identifies the user assosiated with the token.
+    token_data = {"sub": "123"}
+
+    # Generate an access token .
+    token = create_access_token(token_data)
+
+    # A JWT must be represented as a string.
+    assert isinstance(token, str)
+
+    # A signed JWT normally contains three Base64URL-encoded sections
+    # separated by two periods: header.payloaad.signature.
+    assert len(token.split(".")) == 3
+
+
+def test_decode_access_token_returns_payload():
+    """
+    Verify that a valid access token can be decoded successfully.
+    """
+
+    token_data = {"sub": "123"}
+
+    # Generate a token containing the user identity.
+    token = create_access_token(token_data)
+
+    # Decode and validate the generated token.
+    payload = decode_access_token(token)
+
+    # The decoded payload should contain the original subject.
+    assert payload is not None
+    assert payload["sub"] == "123"
+
+    # The token should also contain an expiration claim.
+    assert "exp" in payload
+
+
+def test_create_access_token_does_not_modify_original_data():
+    """
+    Verify that token creation does not modify the caller's dictionary.
+    """
+
+    token_data = {"sub": "123"}
+
+    # Keep a copy of the oroginal payload for comparison.
+    original_data = token_data.copy()
+
+    create_access_token(token_data)
+
+    # The oroginal dictionary should remain unchanged.
+    assert token_data == original_data
+
+
+
+def test_create_access_token_with_custom_expiration():
+    """
+    Verify that a custom expiration duration is applied to the token.
+    """
+
+    token_data = {"sub": "123"}
+
+    # Create a token with a custom lifetime of 15 minutes.
+    token = create_access_token(
+        token_data,
+        expires_delta=timedelta(minutes=15),
+    )
+
+    payload = decode_access_token(token)
+
+    assert payload is not None
+    assert "exp" in payload
+
+    # Decode the token directly to inspect its expiraation timestamp.
+    decoded = jwt.decode(
+        token,
+        settings.SECRET_KEY,
+        algorithms=[settings.ALGORITHM],
+    )
+
+    # Verify that the expiration is approximately 15 minutes
+    # after the token was created.
+    from datetime import datetime, timezone
+
+    expiration = datetime.fromtimestamp(
+        decoded["exp"],
+        tz=timezone.utc,
+    )
+
+    remaining_time = expiration - datetime.now(timezone.utc)
+
+    assert timedelta(minutes=14) < remaining_time <= timedelta(minutes=15)
+
+
+def test_decode_access_token_rejects_expired_token():
+    """
+    Verify that an expired token is rejeted.
+    """
+
+    token_data = {"sub": "123"}
+
+    # Create a token that expired one minute ago.
+    expired_token = create_access_token(
+        token_data,
+        expires_delta=timedelta(minutes=-1),
+    )
+
+    # An expired token must not return a valid payload.
+    assert decode_access_token(expired_token) is None
+
+
+def test_decode_access_token_rejects_invalid_signature():
+    """
+    Verify that a token signed with a different secret key is rejected.
+    """
+
+    # Create a token using an incorrect secret key.
+    invalid_token = jwt.encode(
+        {"sub": "123"},
+        "incorrect-secret-key",
+        algorithm=settings.ALGORITHM,
+    )
+
+    # Decoding should fail because the signature is invalid.
+    assert decode_access_token(invalid_token) is None
+
+
+def test_decode_access_token_rejects_malformed_token():
+    """
+    Verify that malformed JWT strings are rejected.
+    """
+
+    malformed_token = "this-is-not-a-valid-jwt"
+
+    assert decode_access_token(malformed_token) is None
