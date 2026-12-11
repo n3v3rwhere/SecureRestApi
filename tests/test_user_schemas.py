@@ -9,10 +9,12 @@ def test_user_create_with_valid_data():
 
     user = UserCreate(
         email="alice@example.com",
+        full_name="Alice Smith",
         password="securepassword123",
     )
 
     assert user.email == "alice@example.com"
+    assert user.full_name == "Alice Smith"
     assert user.password == "securepassword123"
 
 
@@ -22,6 +24,7 @@ def test_user_create_with_invalid_email():
     with pytest.raises(ValidationError):
         UserCreate(
             email="invalid-email",
+            full_name="Alice Smith",
             password="securepassword123",
         )
 
@@ -32,8 +35,34 @@ def test_user_create_with_short_password():
     with pytest.raises(ValidationError):
         UserCreate(
             email="alice@example.com",
+            full_name="Alice Smith",
             password="short",
         )
+
+
+def test_user_create_with_empty_full_name():
+    """
+    An empty full name shoulld fail validation.
+    """
+    with pytest.raises(ValidationError):
+        UserCreate(
+            email="alice@example.com",
+            full_name="",
+            password="securepassword123",
+        )
+
+
+def test_user_with_excessive_full_name_length():
+    """
+    A full name exceeding 150 characters should fail validation.
+    """
+    with pytest.raises(ValidationError):
+        UserCreate(
+            email="alice@example.com",
+            full_name="A" * 151,
+            password="securepassword123",
+        )
+
 
 
 def test_user_response_excludes_password():
@@ -42,6 +71,7 @@ def test_user_response_excludes_password():
     user = UserResponse(
         id=1,
         email="alice@example.com",
+        full_name="Alice Smith",
         role="member",
         created_at="2026-12-03T10:00:00",
     )
@@ -51,6 +81,7 @@ def test_user_response_excludes_password():
     assert "password" not in response_data
     assert "hashed_password" not in response_data
     assert response_data["email"] == "alice@example.com"
+    assert response_data["full_name"] == "Alice Smith"
 
 
 def test_user_create_with_over_bcrypt_limit():
@@ -59,6 +90,7 @@ def test_user_create_with_over_bcrypt_limit():
     with pytest.raises(ValidationError):
         UserCreate(
             email="alice@example.com",
+            full_name="Alice Smith",
             password="a" * 73,
         )
 
@@ -69,5 +101,6 @@ def test_user_create_with_unicode_password_over_byte_limit():
     with pytest.raises(ValidationError):
         UserCreate(
             email="alice@example.com",
+            full_name="Alice Smith",
             password="é" * 37,
         )

@@ -20,6 +20,9 @@ class UserBase(BaseModel):
     # For example, "user@example.com" is valid, while "invalid-email" is not
     email: EmailStr
 
+    # The user's full name is required during registration.
+    full_name: str = Field(min_length=1, max_length=150)
+
 
 class UserCreate(UserBase):
     """
