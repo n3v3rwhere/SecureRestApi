@@ -4,25 +4,25 @@ from typing import Annotated
 # Import FastAPI tools for routing, dependency injection and HTTP errors.
 from fastapi import APIRouter, Depends, HTTPException, status
 
-# Import OAuth2PasswordRequestForm to recieve login credentials
+# Import OAuth2PasswordRequestForm to receive login credentials
 # as application/x-www-form-urlencoded form data.
 from fastapi.security import OAuth2PasswordRequestForm
 
 # Import SQLAlchemy tools for database queries and sessions.
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+from sqlalchemy.exc import IntegrityError
 
-# Import the database session dependency.
+# Import application dependencies, models, security functions and schemas.
+from app.core.security import (
+    create_access_token,
+    hash_password,
+    verify_password,
+)
 from app.db.session import get_db
-
-# Import the User ORM model.
 from app.models.user import User
-
-# Import password verification and JWT creation functions.
-from app.core.security import verify_password, create_access_token
-
-# Import the token response schema.
 from app.schemas.token import Token
+from app.schemas.user import UserCreate, UserResponse
 
 
 # Create a router for authentication-related endpoints.
@@ -33,9 +33,75 @@ router = APIRouter(
 )
 
 
+@router.post(
+    "/register",
+    response_model=UserResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+
+
+def register(
+    user_data: UserCreate,
+    db: Annotated[Session, Depends(get_db)],
+) -> UserResponse:
+    """
+    Register a new user.
+
+    The function:
+        1. Checks whether the email address is already registered.
+        2. Hashes the submitted password.
+        3. Creates and saves the new user.
+        4. Handles duplicate-email conflict.
+        5. Returns the user information without password data.
+    """
+
+    # Check whether the email address is already registered.
+    statement = select(User).where(User.email == str(user_data.email))
+    existing_user = db.scalar(statement)
+
+    if existing_user is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Email address is already registered",
+        )
+
+    # Create a new user with a securely hashed password.
+    new_user = User(
+        email=str(user_data.email),
+        full_name=user_data.full_name,
+        hashed_password=hash_password(user_data.password),
+    )
+
+    # Add the user to the current database session.
+    db.add(new_user)
+
+    try:
+        # Save the new user to the database.
+        db.commit()
+
+    except IntegrityError as exc:
+        # Rollback the failed transaction.
+        db.rollback()
+
+        # Check whether the error was caused by a unique constraint violation.
+        if getattr(exc.orig, "sqlstate", None) == "23505":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Email address is already registered",
+            ) from exc
+
+        # Re-raise unexpected integrity errors instead of misreporting them.
+        raise
+
+    # Retrieve database-generated values such as ID and created_at.
+    db.refresh(new_user)
+
+    # Convert the ORM object into public response schema.
+    return UserResponse.model_validate(new_user)
+
 @router.post("/login", response_model=Token)
 def login(
-    # Read the submitted username and password from OAuth2 from data.
+    # Read the submitted username and password from OAuth2 form data.
     # The client will submit the user's email address in the username field.
     form_data: Annotated[OAuth2PasswordRequestForm, Depends()],
 
