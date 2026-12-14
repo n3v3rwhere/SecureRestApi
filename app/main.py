@@ -7,6 +7,9 @@ from app.core.config import settings
 # Import the authentication router.
 from app.api.auth import router as auth_router
 
+# Import the product router.
+from app.api.products import router as products_router
+
 
 # Create the FastAPI application instance.
 app = FastAPI(
@@ -19,6 +22,9 @@ app = FastAPI(
 
 # Register the authentication router.
 app.include_router(auth_router)
+
+# Register the product router.
+app.include_router(products_router)
 
 
 @app.get("/health", tags=["Health"])
