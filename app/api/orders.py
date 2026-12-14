@@ -2,13 +2,15 @@
 from typing import Annotated
 
 # Import FastAPI tools for routing, dependency injection and HTTP responses.
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 # Import SQLAlchemy Session for database operations.
+from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 # Import the authenticated user dependency.
-from app.api.deps import CurrentUser
+from app.api.deps import CurrentUser, require_role
 
 # Import the database session dependency.
 from app.db.session import get_db
@@ -16,11 +18,10 @@ from app.db.session import get_db
 # Import the Order and Product ORM models.
 from app.models.order import Order
 from app.models.product import Product
+from app.models.user import User
 
 # Import the order creation and response schemas.
 from app.schemas.order import OrderCreate, OrderResponse
-
-from sqlalchemy.exc import SQLAlchemyError
 
 
 # Create a router for order-related endpoints.
@@ -81,3 +82,48 @@ def create_order(
 
     # Validate and return the created order.
     return OrderResponse.model_validate(new_order)
+
+
+@router.get(
+    "/",
+    response_model=list[OrderResponse],
+)
+def list_orders(
+    current_user: Annotated[
+        User,
+        Depends(require_role("customer", "member", "admin")),
+    ],
+    db: Annotated[Session, Depends(get_db)],
+    limit: int = Query(default=20, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+) -> list[OrderResponse]:
+    """
+    Retrieve orders with pagination.
+
+    Customers and members can retrieve only their own orders.
+    Administrators can retrieve orders belonging to all users.
+    """
+
+    # Build the initial query and sort orders from newest to oldest.
+    statement = select(Order).order_by(
+        Order.created_at.desc(),
+        Order.id.desc(),
+    )
+
+    # Restrict non-administrator users to their own orders.
+    if current_user.role != "admin":
+        statement = statement.where(
+            Order.user_id == current_user.id
+        )
+
+    # Apply pagination to the query.
+    statement = statement.limit(limit).offset(offset)
+
+    # Execute the query and retrieve all matching orders.
+    orders = db.scalars(statement).all()
+
+    # Convert ORM objects into response schemas.
+    return [
+        OrderResponse.model_validate(order)
+        for order in orders
+    ]

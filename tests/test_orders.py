@@ -69,6 +69,31 @@ def sample_product():
     )
 
 
+@pytest.fixture
+def sample_orders():
+    """
+    Create sample order objects for order listing tests.
+    """
+    return [
+        SimpleNamespace(
+            id=101,
+            user_id=42,
+            product_id=7,
+            quantity=2,
+            status="pending",
+            created_at=ORDER_CREATED_AT,
+        ),
+        SimpleNamespace(
+            id=102,
+            user_id=99,
+            product_id=8,
+            quantity=1,
+            status="paid",
+            created_at=ORDER_CREATED_AT,
+        ),
+    ]
+
+
 
 @pytest.fixture
 def client(mock_db, mock_user):
@@ -299,5 +324,156 @@ def test_create_order_requires_authentication():
                 "quantity": 1,
             },
         )
+
+    assert response.status_code == 401
+
+
+def test_list_orders_returns_orders_for_member(
+        client,
+        mock_db,
+        mock_user,
+        sample_orders,
+):
+    """
+    Verify that members can retrieve their own orders.
+    """
+    mock_user.role = "member"
+    mock_db.scalars.return_value.all.return_value = [
+        sample_orders[0]
+    ]
+
+    response = client.get("/orders/")
+
+    assert response.status_code == 200
+
+    orders = response.json()
+
+    assert len(orders) == 1
+    assert orders[0]["user_id"] == mock_user.id
+
+    # Verify that the database query restricts results by user ID.
+    statement = mock_db.scalars.call_args.args[0]
+    compiled = statement.compile()
+
+    assert "orders.user_id" in str(compiled)
+    assert mock_user.id in compiled.params.values()
+
+
+def test_list_orders_returns_orders_for_customer(
+        client,
+        mock_db,
+        mock_user,
+        sample_orders,
+):
+    """
+    Verify that customers can retrieve their own orders.
+    """
+    mock_user.role = "customer"
+    mock_db.scalars.return_value.all.return_value = [
+        sample_orders[0]
+    ]
+
+    response = client.get("/orders/")
+
+    assert response.status_code == 200
+
+    orders = response.json()
+
+    assert len(orders) == 1
+    assert orders[0]["user_id"] == mock_user.id
+
+    # Verify that the database query restricts results by user ID.
+    statement = mock_db.scalars.call_args.args[0]
+    compiled = statement.compile()
+
+    assert "orders.user_id" in str(compiled)
+    assert mock_user.id in compiled.params.values()
+
+
+def test_list_orders_returns_all_for_admin(
+        client,
+        mock_db,
+        mock_user,
+        sample_orders,
+):
+    """
+    Verify that administrators can retrieve orders from all users.
+    """
+    mock_user.role = "admin"
+    mock_db.scalars.return_value.all.return_value = sample_orders
+
+    response = client.get("/orders/")
+
+    assert response.status_code == 200
+    orders = response.json()
+
+    assert len(orders) == 2
+    assert orders[0]["user_id"] == 42
+    assert orders[1]["user_id"] == 99
+
+    # Verify that the database query has no user-specific restriction.
+    statement = mock_db.scalars.call_args.args[0]
+
+    compiled_statement = statement.compile()
+    sql = str(compiled_statement).upper()
+
+    # Verify that administrators do not have a user-specific filter.
+    assert "WHERE" not in sql
+
+
+def test_list_orders_applies_pagination(
+        client,
+        mock_db,
+        mock_user,
+):
+    """
+    Verify that pagination parameters are applied to the query.
+    """
+    mock_db.scalars.return_value.all.return_value = []
+
+    response = client.get("/orders/?limit=10&offset=20")
+
+    assert response.status_code == 200
+    assert response.json() == []
+
+    statement = mock_db.scalars.call_args.args[0]
+
+    assert statement._limit_clause.value == 10
+    assert statement._offset_clause.value == 20
+
+
+@pytest.mark.parametrize(
+    "query_string",
+    [
+        "limit=0",
+        "limit=101",
+        "offset=-1",
+    ],
+)
+def test_list_orders_rejects_invalid_pagination(
+    client,
+    mock_db,
+    query_string,
+):
+    """
+    Verify that invalid pagination parameters return HTTP 422.
+    """
+    response = client.get(f"/orders/?{query_string}")
+
+    assert response.status_code == 422
+
+    # Validation should prevent database queries.
+    mock_db.scalars.assert_not_called()
+
+
+def test_list_orders_requires_authentication():
+    """
+    Verify that unauthenticated users cannot retrieve orders.
+    """
+    app = FastAPI()
+    app.include_router(orders_router)
+
+    with TestClient(app) as unauthenticated_client:
+        response = unauthenticated_client.get("/orders/")
 
     assert response.status_code == 401
