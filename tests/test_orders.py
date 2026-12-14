@@ -1,0 +1,303 @@
+# Import datetime utilities for predictable order timestamps.
+from datetime import datetime, timezone
+
+# Import SimpleNamespace for lightweight product objects.
+from types import SimpleNamespace
+
+# Import MagicMock fro simulating database sessions and users.
+from unittest.mock import MagicMock
+
+# Import pytest for fixtures, parameterization, and exception assertions.
+import pytest
+
+# Import FastAPI and TestClient for endpoint testing.
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+# Import the order router.
+from app.api.orders import router as orders_router
+
+# Import authentication and database dependencies.
+from app.api.deps import get_current_user
+from app.db.session import get_db
+
+# Import the Product ORM model.
+from app.models.product import Product
+
+# Import the User ORM model.
+from app.models.user import User
+
+from sqlalchemy.exc import SQLAlchemyError
+
+
+# Define a fixed timestamp for predictable test data.
+ORDER_CREATED_AT = datetime(2026, 1, 1, tzinfo=timezone.utc)
+
+
+@pytest.fixture
+def mock_db():
+    """
+    Create a mocked SQLAlchemy database session.
+
+    This prevents order endpoint tests from connecting
+    to the actual PostgreSQL database.
+    """
+    return MagicMock()
+
+
+@pytest.fixture
+def mock_user():
+    """
+    Create a mocked authenticated user.
+    """
+    user = MagicMock(spec=User)
+    user.id = 42
+    user.email = "test@example.com"
+    user.role = "member"
+
+    return user
+
+
+@pytest.fixture
+def sample_product():
+    """
+    Create a sample product for order creation tests.
+    """
+    return SimpleNamespace(
+        id=7,
+        name="Wireless Mouse",
+    )
+
+
+
+@pytest.fixture
+def client(mock_db, mock_user):
+    """
+    Create a test application with overridden dependencies.
+
+    The database and authentication dependencies are mocked
+    so tests do not require PostgreSQL or JWT authentication.
+    """
+    app = FastAPI()
+
+    # Register the order router.
+    app.include_router(orders_router)
+
+    # Override the database session dependency.
+    def override_get_db():
+        yield mock_db
+
+    # Simulate an authenticated user.
+    def override_get_current_user():
+        return mock_user
+
+    app.dependency_overrides[get_db] = override_get_db
+    app.dependency_overrides[get_current_user] = override_get_current_user
+
+    # Create the HTTP test client.
+    with TestClient(app) as test_client:
+        yield test_client
+
+    # Remove dependency overrides after each test.
+    app.dependency_overrides.clear()
+
+
+def test_create_order_returns_created_order(
+        client,
+        mock_db,
+        mock_user,
+        sample_product,
+):
+    """
+    Verify that an authenticated user can create an order.
+    """
+    # Configure the database lookup to return an existing product.
+    mock_db.get.return_value = sample_product
+
+    # Simulate database-generated values after isertion.
+    def set_database_generated_values(order):
+        order.id = 101
+        order.status = "pending"
+        order.created_at = ORDER_CREATED_AT
+
+    mock_db.refresh.side_effect = set_database_generated_values
+
+    # Submit an order creation request.
+    response = client.post(
+        "/orders/",
+        json={
+            "product_id": 7,
+            "quantity": 2,
+        },
+    )
+
+    # Verify that the endpoint returns HTTP 201.
+    assert response.status_code == 201
+
+    # Verify the response data.
+    order_data = response.json()
+
+    assert order_data["id"] == 101
+    assert order_data["user_id"] == mock_user.id
+    assert order_data["product_id"] == 7
+    assert order_data["quantity"] == 2
+    assert order_data["status"] == "pending"
+
+    # Verify the creation timestamp.
+    assert(
+        datetime.fromisoformat(
+            order_data["created_at"].replace("Z", "+00:00")
+        )
+        == ORDER_CREATED_AT
+    )
+
+    # Verify that the product was checked.
+    mock_db.get.assert_called_once_with(Product, 7)
+
+    # Verify that the order was added and committed.
+    mock_db.add.assert_called_once()
+    mock_db.commit.assert_called_once()
+    mock_db.refresh.assert_called_once()
+
+
+def test_create_order_uses_authenticated_user_id(
+        client,
+        mock_db,
+        mock_user,
+        sample_product,
+):
+    """
+    Verify that the order owner comes from the authenticated user.
+    """
+    mock_db.get.return_value = sample_product
+
+    # Configure database-generated response values.
+    def set_database_generated_values(order):
+        order.id = 102
+        order.status = "pending"
+        order.created_at = ORDER_CREATED_AT
+
+    mock_db.refresh.side_effect = set_database_generated_values
+
+    response = client.post(
+        "/orders/",
+        json={
+            "product_id": 7,
+            "quantity": 1,
+        },
+    )
+
+    assert response.status_code == 201
+
+    # Inspect the ORM object passed to the database session.
+    created_order = mock_db.add.call_args.args[0]
+
+    assert created_order.user_id == mock_user.id
+    assert created_order.product_id == 7
+    assert created_order.quantity == 1
+
+
+def test_create_order_returns_404_for_unknown_product(
+        client,
+        mock_db,
+):
+    """
+    Verify that an order cannot reference a nonexistent product.
+    """
+    # Configure the database lookup to return no product.
+    mock_db.get.return_value = None
+
+    response = client.post(
+        "/orders/",
+        json={
+            "product_id": 9999,
+            "quantity": 1,
+        },
+    )
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Product not found"
+
+    # Verify that no order was created or committed.
+    mock_db.add.assert_not_called()
+    mock_db.commit.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "extra_field",
+    [
+        {"user_id": 999},
+        {"status": "paid"},
+    ],
+)
+def test_create_order_rejects_server_controlled_fields(
+    client,
+    mock_db,
+    extra_field,
+):
+    """
+    Verify that clients cannot submit server-controlled fields.
+    """
+    request_data = {
+        "product_id": 7,
+        "quantity": 1,
+        **extra_field,
+    }
+
+    response = client.post(
+        "/orders/",
+        json=request_data,
+    )
+
+    assert response.status_code == 422
+
+    # Verify that validation prevented database operations.
+    mock_db.get.assert_not_called()
+    mock_db.add.assert_not_called()
+    mock_db.commit.assert_not_called()
+
+
+def test_create_order_rolls_back_after_commit_failure(
+        client,
+        mock_db,
+        sample_product,
+):
+    """
+    Verify that a failed database commit triggers rollback.
+    """
+    mock_db.get.return_value = sample_product
+    mock_db.commit.side_effect = SQLAlchemyError("Database failure")
+
+    # The test client propagates the simulated database exception.
+    with pytest.raises(SQLAlchemyError, match="Database failure"):
+        client.post(
+            "/orders/",
+            json={
+                "product_id": 7,
+                "quantity": 1,
+            },
+        )
+
+    # Verify that the transaction was rolled back.
+    mock_db.rollback.assert_called_once()
+    mock_db.refresh.assert_not_called()
+
+
+def test_create_order_requires_authentication():
+    """
+    Verify that unauthenticated requests are rejected.
+    """
+    app = FastAPI()
+    app.include_router(orders_router)
+
+    # No authentication dependency override is configured.
+    with TestClient(app) as unauthenticated_client:
+        response = unauthenticated_client.post(
+            "/orders/",
+            json={
+                "product_id": 7,
+                "quantity": 1,
+            },
+        )
+
+    assert response.status_code == 401

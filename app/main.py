@@ -10,6 +10,8 @@ from app.api.auth import router as auth_router
 # Import the product router.
 from app.api.products import router as products_router
 
+# Import the order router.
+from app.api.orders import router as orders_router
 
 # Create the FastAPI application instance.
 app = FastAPI(
@@ -25,6 +27,9 @@ app.include_router(auth_router)
 
 # Register the product router.
 app.include_router(products_router)
+
+# Register the order router.
+app.include_router(orders_router)
 
 
 @app.get("/health", tags=["Health"])
