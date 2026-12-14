@@ -101,9 +101,9 @@ def test_order_create_rejects_server_controlled_fields(extra_field):
     "status",
     [
         "pending",
-        "confirmed",
         "paid",
         "shipped",
+        "delivered",
         "cancelled",
     ],
 )

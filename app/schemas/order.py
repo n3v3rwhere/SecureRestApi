@@ -22,14 +22,14 @@ class OrderStatus(str, Enum):
     # The order has been created but not yet processed.
     PENDING = "pending"
 
-    # The order has been confirmed.
-    CONFIRMED = "confirmed"
-
     # The order has been paid.
     PAID = "paid"
 
     # The order has been shipped.
     SHIPPED = "shipped"
+
+    # The order has been delivered.
+    DELIVERED = "delivered"
 
     # The order has been cancelled.
     CANCELLED = "cancelled"
