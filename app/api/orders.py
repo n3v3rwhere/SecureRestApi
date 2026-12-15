@@ -2,7 +2,7 @@
 from typing import Annotated
 
 # Import FastAPI tools for routing, dependency injection and HTTP responses.
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
 
 # Import SQLAlchemy Session for database operations.
 from sqlalchemy import select
@@ -149,7 +149,7 @@ def list_orders(
 
 @router.patch("/{order_id}", response_model=OrderResponse)
 def update_order(
-    order_id: int,
+    order_id: Annotated[int, Path(gt=0)],
     order_data: OrderUpdate,
     current_user: CurrentUser,
     db: Annotated[Session, Depends(get_db)],
@@ -241,9 +241,10 @@ def update_order(
     return OrderResponse.model_validate(order)
 
 
+
 @router.delete("/{order_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_order(
-    order_id: int,
+    order_id: Annotated[int, Path(gt=0)],
     current_user: Annotated[
         User,
         Depends(require_role("customer", "member", "admin")),
@@ -254,26 +255,45 @@ def delete_order(
     Delete an order owned by the current user.
 
     Admins can delete orders belonging to any user.
+    Only pending and cancelled orders can be deleted.
     """
+
+    # Retrieve the requested order.
     order = db.get(Order, order_id)
 
+    # Return 404 if the order does not exist.
     if order is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Order not found",
         )
 
-    # Prevent customers and members from deleting other user's orders.
+    # Prevent customers and members from deleting other users' orders.
     if current_user.role != "admin" and order.user_id != current_user.id:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Order not found",
         )
 
+    # Normalize the order status to the OrderStatus enum.
+    current_status = OrderStatus(order.status)
+
+    # Only pending and cancelled orders can be deleted.
+    if current_status not in {
+        OrderStatus.PENDING,
+        OrderStatus.CANCELLED,
+    }:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Only pending or cancelled orders can be deleted",
+        )
+
+    # Delete the order and persist the transaction.
     try:
         db.delete(order)
         db.commit()
     except SQLAlchemyError:
+        # Roll back the transaction if the database operation fails.
         db.rollback()
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,

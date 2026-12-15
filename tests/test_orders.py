@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 # Import SimpleNamespace for lightweight product objects.
 from types import SimpleNamespace
 
-# Import MagicMock fro simulating database sessions and users.
+# Import MagicMock for simulating database sessions and users.
 from unittest.mock import MagicMock
 
 # Import pytest for fixtures, parameterization, and exception assertions.
@@ -153,7 +153,7 @@ def test_create_order_returns_created_order(
     # Configure the database lookup to return an existing product.
     mock_db.get.return_value = sample_product
 
-    # Simulate database-generated values after isertion.
+    # Simulate database-generated values after insertion.
     def set_database_generated_values(order):
         order.id = 101
         order.status = "pending"
@@ -507,7 +507,6 @@ def test_update_order_quantity(
         "/orders/101",
         json={"quantity": 5},
     )
-
 
     assert response.status_code == 200
 
@@ -952,3 +951,122 @@ def test_admin_cannot_modify_delivered_order_status(
 
     assert response.status_code == 403
     assert sample_order.status == "delivered"
+
+
+@pytest.mark.parametrize("order_id", [0, -1])
+def test_update_order_rejects_invalid_order_id(
+    client,
+    mock_db,
+    order_id,
+):
+    """Verify that PATCH rejects non-positive order IDs."""
+    response = client.patch(
+        f"/orders/{order_id}",
+        json={"quantity": 5},
+    )
+
+    assert response.status_code == 422
+    mock_db.get.assert_not_called()
+    mock_db.commit.assert_not_called()
+
+
+@pytest.mark.parametrize("order_id", [0, -1])
+def test_delete_order_rejects_invalid_order_id(
+    client,
+    mock_db,
+    order_id,
+):
+    """Verify that DELETE rejects non-positive order IDs."""
+    response = client.delete(f"/orders/{order_id}")
+
+    assert response.status_code == 422
+    mock_db.get.assert_not_called()
+    mock_db.delete.assert_not_called()
+    mock_db.commit.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"quantity": None},
+        {"status": None},
+        {"unexpected_field": "value"},
+        {"quantity": 0},
+        {"quantity": -1},
+    ],
+)
+def test_update_order_rejects_invalid_payload(
+    client,
+    mock_db,
+    payload,
+):
+    """Verify that invalid PATCH payloads return HTTP 422."""
+    response = client.patch(
+        "/orders/101",
+        json=payload,
+    )
+
+    assert response.status_code == 422
+
+    # Validation must prevent database access.
+    mock_db.get.assert_not_called()
+    mock_db.commit.assert_not_called()
+
+
+
+@pytest.mark.parametrize("role", ["customer", "admin"])
+def test_delete_cancelled_order(
+    client,
+    mock_db,
+    mock_user,
+    sample_order,
+    role,
+):
+    """Verify that owners and admins can delete cancelled orders."""
+    mock_user.role = role
+    sample_order.status = "cancelled"
+
+    if role == "admin":
+        sample_order.user_id = 99
+
+    mock_db.get.return_value = sample_order
+
+    response = client.delete("/orders/101")
+
+    assert response.status_code == 204
+    mock_db.delete.assert_called_once_with(sample_order)
+    mock_db.commit.assert_called_once()
+
+
+
+@pytest.mark.parametrize("role", ["customer", "admin"])
+@pytest.mark.parametrize(
+    "order_status",
+    ["paid", "shipped", "delivered"],
+)
+def test_delete_protected_order_statuses(
+    client,
+    mock_db,
+    mock_user,
+    sample_order,
+    role,
+    order_status,
+):
+    """Verify that financial and fulfilled orders cannot be deleted."""
+    mock_user.role = role
+    sample_order.status = order_status
+
+    if role == "admin":
+        sample_order.user_id = 99
+
+    mock_db.get.return_value = sample_order
+
+    response = client.delete("/orders/101")
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == (
+        "Only pending or cancelled orders can be deleted"
+    )
+
+    mock_db.delete.assert_not_called()
+    mock_db.commit.assert_not_called()
