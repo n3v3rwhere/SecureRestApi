@@ -646,3 +646,104 @@ def test_update_rolls_back_after_commit_failure(
         )
 
     mock_db.rollback.assert_called_once()
+
+
+def test_delete_order_returns_no_content_for_owner(
+        client,
+        mock_db,
+        mock_user,
+        sample_order
+):
+    """
+    Verify that an owner can delete their own order.
+    """
+    mock_user.id = 42
+    mock_user.role = "customer"
+    mock_db.get.return_value = sample_order
+
+    response = client.delete("/orders/101")
+
+    assert response.status_code == 204
+    assert response.content == b""
+    mock_db.delete.assert_called_once_with(sample_order)
+    mock_db.commit.assert_called_once()
+
+
+def test_delete_order_returns_not_found_for_another_users_order(
+        client,
+        mock_db,
+        mock_user,
+        sample_order
+):
+    """
+    Verify that a customer cannot delete another user's order.
+    """
+
+    mock_user.id = 42
+    mock_user.role = "customer"
+    sample_order.user_id = 99
+    mock_db.get.return_value = sample_order
+
+    response = client.delete("/orders/101")
+
+    assert response.status_code == 404
+    mock_db.delete.assert_not_called()
+    mock_db.commit.assert_not_called()
+
+
+def test_admin_can_delete_another_users_order(
+        client,
+        mock_db,
+        mock_user,
+        sample_order
+):
+    """
+    Verify that an admin can delete any order.
+    """
+    mock_user.id = 42
+    mock_user.role = "admin"
+    sample_order.user_id = 99
+    mock_db.get.return_value = sample_order
+
+    response = client.delete("/orders/101")
+
+    assert response.status_code == 204
+    mock_db.delete.assert_called_once_with(sample_order)
+    mock_db.commit.assert_called_once()
+
+
+def test_delete_order_returns_not_found_when_order_does_not_exist(
+        client,
+        mock_db
+):
+    """
+    Verify that deleting a nonexistent order returns 404.
+    """
+    mock_db.get.return_value = None
+
+    response = client.delete("/orders/999")
+
+    assert response.status_code == 404
+    mock_db.delete.assert_not_called()
+    mock_db.commit.assert_not_called()
+
+
+def test_delete_order_rolls_back_on_database_error(
+        client,
+        mock_db,
+        mock_user,
+        sample_order
+):
+    """
+    Verify that database errors trigger a rollback.
+    """
+    mock_user.id = 42
+    mock_user.role = "customer"
+    mock_db.get.return_value = sample_order
+    mock_db.commit.side_effect = SQLAlchemyError("Database error")
+
+    response = client.delete("/orders/101")
+
+    assert response.status_code == 500
+    mock_db.delete.assert_called_once_with(sample_order)
+    mock_db.rollback.assert_called_once()

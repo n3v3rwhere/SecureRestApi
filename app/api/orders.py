@@ -184,3 +184,45 @@ def update_order(
     db.refresh(order)
 
     return OrderResponse.model_validate(order)
+
+
+@router.delete("/{order_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_order(
+    order_id: int,
+    current_user: Annotated[
+        User,
+        Depends(require_role("customer", "member", "admin")),
+    ],
+    db: Annotated[Session, Depends(get_db)],
+) -> None:
+    """
+    Delete an order owned by the current user.
+
+    Admins can delete orders belonging to any user.
+    """
+    order = db.get(Order, order_id)
+
+    if order is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Order not found",
+        )
+
+    # Prevent customers and members from deleting other user's orders.
+    if current_user.role != "admin" and order.user_id != current_user.id:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Order not found",
+        )
+
+    try:
+        db.delete(order)
+        db.commit()
+    except SQLAlchemyError:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to delete order",
+        )
+
+    return None
