@@ -21,7 +21,7 @@ from app.models.product import Product
 from app.models.user import User
 
 # Import the order creation and response schemas.
-from app.schemas.order import OrderCreate, OrderResponse, OrderUpdate
+from app.schemas.order import OrderCreate, OrderResponse, OrderStatus, OrderUpdate
 
 
 # Create a router for order-related endpoints.
@@ -145,16 +145,17 @@ def update_order(
     Administrators can update orders belonging to any user.
     """
 
-    # Reject empty PATCH requests.
+    # Extract only the fields supplied by the client.
     update_data = order_data.model_dump(exclude_unset=True)
 
+    # Reject empty PATCH requests.
     if not update_data:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="At least one field must be provided",
         )
 
-    # Rertrieve the requested order.
+    # Retrieve the requested order.
     order = db.get(Order, order_id)
 
     if order is None:
@@ -170,7 +171,27 @@ def update_order(
             detail="Order not found"
         )
 
-    # Apply only the fields supplied by the client.
+    # Enforce business rules for customers and members.
+    if current_user.role != "admin":
+
+        # Only pending orders can be modified.
+        if order.status != OrderStatus.PENDING:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only pending orders can be modified",
+            )
+
+        # Non-administrators can only change status to cancelled.
+        if(
+            "status" in update_data
+            and update_data["status"] != OrderStatus.CANCELLED
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only administrators can change order status",
+            )
+
+    # Apply the permitted updates.
     for field, value in update_data.items():
         setattr(order, field, value)
 

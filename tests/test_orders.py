@@ -499,7 +499,7 @@ def test_update_order_quantity(
         sample_order,
 ):
     """
-    Verify that a user can update thier order quantity.
+    Verify that a user can update their order quantity.
     """
     mock_db.get.return_value = sample_order
 
@@ -522,14 +522,110 @@ def test_update_order_quantity(
     mock_db.refresh.assert_called_once()
 
 
-def test_update_order_status(
+def test_customer_cannot_mark_order_as_shipped(
         client,
         mock_db,
+        mock_user,
         sample_order,
 ):
     """
-    Verify that a user can update their order status.
+    Verify that customers cannot mark their orders as shipped.
     """
+    mock_user.id = 42
+    mock_user.role = "customer"
+    mock_db.get.return_value = sample_order
+
+    response = client.patch(
+        "/orders/101",
+        json={"status": "shipped"},
+    )
+
+    assert response.status_code == 403
+    mock_db.commit.assert_not_called()
+
+
+def test_customer_can_cancel_own_pending_order(
+        client,
+        mock_db,
+        mock_user,
+        sample_order,
+):
+    """
+    Verify that customers can cancel their own pending orders.
+    """
+    mock_user.id = 42
+    mock_user.role = "customer"
+    sample_order.status = "pending"
+    mock_db.get.return_value = sample_order
+
+    response = client.patch(
+        "/orders/101",
+        json={"status": "cancelled"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "cancelled"
+    mock_db.commit.assert_called_once()
+
+
+def test_member_can_update_quantity_of_own_pending_order(
+        client,
+        mock_db,
+        mock_user,
+        sample_order,
+):
+    """
+    Verify that members can update quantity of their own pending orders.
+    """
+    mock_user.id = 42
+    mock_user.role = "member"
+    sample_order.status = "pending"
+    mock_db.get.return_value = sample_order
+
+    response = client.patch(
+        "/orders/101",
+        json={"quantity": 5},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["quantity"] == 5
+    mock_db.commit.assert_called_once()
+
+
+def test_customer_cannot_update_quantity_of_cancelled_order(
+        client,
+        mock_db,
+        mock_user,
+        sample_order,
+):
+    """
+    Verify that customers cannot modify cancelled orders.
+    """
+    mock_user.id = 42
+    mock_user.role = "customer"
+    sample_order.status = "cancelled"
+    mock_db.get.return_value = sample_order
+
+    response = client.patch(
+        "/orders/101",
+        json={"quantity": 5},
+    )
+
+    assert response.status_code == 403
+    mock_db.commit.assert_not_called()
+
+
+def test_admin_can_mark_order_as_shipped(
+        client,
+        mock_db,
+        mock_user,
+        sample_order,
+):
+    """
+    Verify that admins can change an order status.
+    """
+    mock_user.id = 42
+    mock_user.role = "admin"
     mock_db.get.return_value = sample_order
 
     response = client.patch(
@@ -538,9 +634,7 @@ def test_update_order_status(
     )
 
     assert response.status_code == 200
-
     assert response.json()["status"] == "shipped"
-
     mock_db.commit.assert_called_once()
 
 
@@ -747,3 +841,26 @@ def test_delete_order_rolls_back_on_database_error(
     assert response.status_code == 500
     mock_db.delete.assert_called_once_with(sample_order)
     mock_db.rollback.assert_called_once()
+
+
+def test_customer_cannot_update_delivered_order(
+        client,
+        mock_db,
+        mock_user,
+        sample_order,
+):
+    """
+    Verify that customers cannot modify delivered orders.
+    """
+    mock_user.id = 42
+    mock_user.role = "customer"
+    sample_order.status = "delivered"
+    mock_db.get.return_value = sample_order
+
+    response = client.patch(
+        "/orders/101",
+        json={"quantity": 5},
+    )
+
+    assert response.status_code == 403
+    mock_db.commit.assert_not_called()
