@@ -21,7 +21,7 @@ from app.models.product import Product
 from app.models.user import User
 
 # Import the order creation and response schemas.
-from app.schemas.order import OrderCreate, OrderResponse
+from app.schemas.order import OrderCreate, OrderResponse, OrderUpdate
 
 
 # Create a router for order-related endpoints.
@@ -38,7 +38,10 @@ router = APIRouter(
 )
 def create_order(
     order_data: OrderCreate,
-    current_user: CurrentUser,
+    current_user: Annotated[
+        User,
+        Depends(require_role("customer", "member", "admin")),
+    ],
     db: Annotated[Session, Depends(get_db)],
 ) -> OrderResponse:
     """
@@ -127,3 +130,57 @@ def list_orders(
         OrderResponse.model_validate(order)
         for order in orders
     ]
+
+@router.patch("/{order_id}", response_model=OrderResponse)
+def update_order(
+    order_id: int,
+    order_data: OrderUpdate,
+    current_user: CurrentUser,
+    db: Annotated[Session, Depends(get_db)],
+) -> OrderResponse:
+    """
+    Partially update an existing order.
+
+    Customers and members can update only thier own orders.
+    Administrators can update orders belonging to any user.
+    """
+
+    # Reject empty PATCH requests.
+    update_data = order_data.model_dump(exclude_unset=True)
+
+    if not update_data:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="At least one field must be provided",
+        )
+
+    # Rertrieve the requested order.
+    order = db.get(Order, order_id)
+
+    if order is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Order not found",
+        )
+
+    # Restrict non-administrators to their own orders.
+    if current_user.role != "admin" and order.user_id != current_user.id:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Order not found"
+        )
+
+    # Apply only the fields supplied by the client.
+    for field, value in update_data.items():
+        setattr(order, field, value)
+
+    # Persist the changes.
+    try:
+        db.commit()
+    except SQLAlchemyError:
+        db.rollback()
+        raise
+
+    db.refresh(order)
+
+    return OrderResponse.model_validate(order)

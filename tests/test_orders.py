@@ -94,6 +94,20 @@ def sample_orders():
     ]
 
 
+@pytest.fixture
+def sample_order():
+    """
+    Create a sample order for update endpoint tests.
+    """
+    return SimpleNamespace(
+        id=101,
+        user_id=42,
+        product_id=7,
+        quantity=2,
+        status="pending",
+        created_at=ORDER_CREATED_AT,
+    )
+
 
 @pytest.fixture
 def client(mock_db, mock_user):
@@ -477,3 +491,158 @@ def test_list_orders_requires_authentication():
         response = unauthenticated_client.get("/orders/")
 
     assert response.status_code == 401
+
+
+def test_update_order_quantity(
+        client,
+        mock_db,
+        sample_order,
+):
+    """
+    Verify that a user can update thier order quantity.
+    """
+    mock_db.get.return_value = sample_order
+
+    response = client.patch(
+        "/orders/101",
+        json={"quantity": 5},
+    )
+
+
+    assert response.status_code == 200
+
+    order_data = response.json()
+
+    assert order_data["id"] == 101
+    assert order_data["quantity"] == 5
+    assert order_data["status"] == "pending"
+
+    mock_db.get.assert_called_once()
+    mock_db.commit.assert_called_once()
+    mock_db.refresh.assert_called_once()
+
+
+def test_update_order_status(
+        client,
+        mock_db,
+        sample_order,
+):
+    """
+    Verify that a user can update their order status.
+    """
+    mock_db.get.return_value = sample_order
+
+    response = client.patch(
+        "/orders/101",
+        json={"status": "shipped"},
+    )
+
+    assert response.status_code == 200
+
+    assert response.json()["status"] == "shipped"
+
+    mock_db.commit.assert_called_once()
+
+
+def test_update_order_returns_404_for_unknown_order(
+        client,
+        mock_db,
+):
+    """
+    Verify that updating a nonexistent order returns HTTP 404.
+    """
+    mock_db.get.return_value = None
+
+    response = client.patch(
+        "/orders/999",
+        json={"quantity": 3},
+    )
+
+    assert response.status_code == 404
+
+    mock_db.commit.assert_not_called()
+
+
+def test_update_order_returns_404_for_another_users_order(
+        client,
+        mock_db,
+        sample_order,
+):
+    """
+    Verify that users cannot update orders belonging to others.
+    """
+    sample_order.user_id = 99
+    mock_db.get.return_value = sample_order
+
+    response = client.patch(
+        "/orders/101",
+        json={"quantity": 5},
+    )
+
+    assert response.status_code == 404
+
+    mock_db.commit.assert_not_called()
+
+
+def test_admin_can_update_another_users_order(
+        client,
+        mock_db,
+        mock_user,
+        sample_order,
+):
+    """
+    Verify that administrators can update any order.
+    """
+    mock_user.role = "admin"
+    sample_order.user_id = 99
+    mock_db.get.return_value = sample_order
+
+    response = client.patch(
+        "/orders/101",
+        json={"quantity": 5},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["quantity"] == 5
+
+    mock_db.commit.asseert_called_once()
+
+
+def test_update_order_rejects_empty_payload(
+        client,
+        mock_db,
+        sample_order,
+):
+    """
+    Verify that an empty PATCH request is rejected.
+    """
+    mock_db.get.return_value = sample_order
+
+    response = client.patch(
+        "/orders/101",
+        json={},
+    )
+
+    assert response.status_code == 422
+
+    mock_db.commit.assert_not_called()
+
+
+def test_update_rolls_back_after_commit_failure(
+        client,
+        mock_db,
+        sample_order,
+):
+    """
+    Verify that failed updates trigger transaction rollback.
+    """
+    mock_db.get.return_value = sample_order
+    mock_db.commit.side_effect = SQLAlchemyError("Database failure")
+
+    with pytest.raises(SQLAlchemyError, match="Database failure"):
+        client.patch(
+            "/orders/101",
+            json={"quantity": 5},
+        )
+
+    mock_db.rollback.assert_called_once()

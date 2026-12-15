@@ -8,7 +8,7 @@ from enum import Enum
 # BaseModel: Base class for Pydantic schemas.
 # ConfigDict: Configures Pydantic model behavior.
 # Field: Defines validation rules for individual fields.
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class OrderStatus(str, Enum):
@@ -61,6 +61,27 @@ class OrderCreate(OrderBase):
     # This prevents clients from submitting server-controlled fields
     # such as user_id, status or other unexpected properties.
     model_config = ConfigDict(extra="forbid")
+
+
+class OrderUpdate(BaseModel):
+    """
+    Schema for partially updating an existing order.
+
+    Both fields are optional because clients may update
+    only the values they need to change.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    quantity: int | None = Field(default=None, gt=0)
+    status: OrderStatus | None = None
+
+    @field_validator("quantity", "status", mode="before")
+    @classmethod
+    def reject_explicit_null(cls, value):
+        if value is None:
+            raise ValueError("Field cannot be null")
+        return value
 
 
 class OrderResponse(OrderBase):
