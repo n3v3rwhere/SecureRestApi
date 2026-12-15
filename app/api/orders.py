@@ -24,6 +24,22 @@ from app.models.user import User
 from app.schemas.order import OrderCreate, OrderResponse, OrderStatus, OrderUpdate
 
 
+ADMIN_ORDER_TRANSITIONS = {
+    OrderStatus.PENDING: {
+        OrderStatus.PAID,
+        OrderStatus.CANCELLED,
+    },
+    OrderStatus.PAID: {
+        OrderStatus.SHIPPED,
+        OrderStatus.CANCELLED,
+    },
+    OrderStatus.SHIPPED: {
+        OrderStatus.DELIVERED,
+    },
+    OrderStatus.DELIVERED: set(),
+    OrderStatus.CANCELLED: set(),
+}
+
 # Create a router for order-related endpoints.
 router = APIRouter(
     prefix="/orders",
@@ -141,7 +157,7 @@ def update_order(
     """
     Partially update an existing order.
 
-    Customers and members can update only thier own orders.
+    Customers and members can update only their own orders.
     Administrators can update orders belonging to any user.
     """
 
@@ -171,18 +187,36 @@ def update_order(
             detail="Order not found"
         )
 
-    # Enforce business rules for customers and members.
-    if current_user.role != "admin":
+    # Normalize the current status to an enum.
+    current_status = OrderStatus(order.status)
 
-        # Only pending orders can be modified.
-        if order.status != OrderStatus.PENDING:
+    # Enforce business rules based on the user's role.
+    if current_user.role == "admin":
+
+        # Validate administrator status transitions.
+        if "status" in update_data:
+            allowed_transitions = ADMIN_ORDER_TRANSITIONS[current_status]
+
+            if update_data["status"] not in allowed_transitions:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail=(
+                        f"Cannot transition order from "
+                        f"{current_status.value} to "
+                        f"{update_data['status'].value}"
+                    ),
+                )
+
+    else:
+        # Only pending orders can be modified by customers and members.
+        if current_status != OrderStatus.PENDING:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Only pending orders can be modified",
             )
 
-        # Non-administrators can only change status to cancelled.
-        if(
+        # Non-administrators can only cancel their own pending orders.
+        if (
             "status" in update_data
             and update_data["status"] != OrderStatus.CANCELLED
         ):

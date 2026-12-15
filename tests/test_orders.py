@@ -626,6 +626,10 @@ def test_admin_can_mark_order_as_shipped(
     """
     mock_user.id = 42
     mock_user.role = "admin"
+
+    # Start from paid so the transition to shipped is valid.
+    sample_order.status = "paid"
+
     mock_db.get.return_value = sample_order
 
     response = client.patch(
@@ -699,7 +703,7 @@ def test_admin_can_update_another_users_order(
     assert response.status_code == 200
     assert response.json()["quantity"] == 5
 
-    mock_db.commit.asseert_called_once()
+    mock_db.commit.assert_called_once()
 
 
 def test_update_order_rejects_empty_payload(
@@ -864,3 +868,87 @@ def test_customer_cannot_update_delivered_order(
 
     assert response.status_code == 403
     mock_db.commit.assert_not_called()
+
+
+def test_admin_cannot_skip_order_status(
+    client,
+    mock_db,
+    mock_user,
+    sample_order,
+):
+    """Verify that admins cannot skip required order statuses."""
+    mock_user.id = 42
+    mock_user.role = "admin"
+    sample_order.status = "pending"
+    mock_db.get.return_value = sample_order
+
+    response = client.patch(
+        "/orders/101",
+        json={"status": "shipped"},
+    )
+
+    assert response.status_code == 403
+    assert sample_order.status == "pending"
+
+
+def test_admin_can_cancel_paid_order(
+    client,
+    mock_db,
+    mock_user,
+    sample_order,
+):
+    """Verify that admins can cancel paid orders."""
+    mock_user.id = 42
+    mock_user.role = "admin"
+    sample_order.status = "paid"
+    mock_db.get.return_value = sample_order
+
+    response = client.patch(
+        "/orders/101",
+        json={"status": "cancelled"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "cancelled"
+
+
+def test_admin_cannot_cancel_shipped_order(
+    client,
+    mock_db,
+    mock_user,
+    sample_order,
+):
+    """Verify that admins cannot cancel shipped orders."""
+    mock_user.id = 42
+    mock_user.role = "admin"
+    sample_order.status = "shipped"
+    mock_db.get.return_value = sample_order
+
+    response = client.patch(
+        "/orders/101",
+        json={"status": "cancelled"},
+    )
+
+    assert response.status_code == 403
+    assert sample_order.status == "shipped"
+
+
+def test_admin_cannot_modify_delivered_order_status(
+    client,
+    mock_db,
+    mock_user,
+    sample_order,
+):
+    """Verify that delivered orders are terminal."""
+    mock_user.id = 42
+    mock_user.role = "admin"
+    sample_order.status = "delivered"
+    mock_db.get.return_value = sample_order
+
+    response = client.patch(
+        "/orders/101",
+        json={"status": "paid"},
+    )
+
+    assert response.status_code == 403
+    assert sample_order.status == "delivered"
