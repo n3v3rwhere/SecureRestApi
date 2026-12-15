@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import TYPE_CHECKING
 
 # Import SQLAlchemy types and constraint tools
 from sqlalchemy import (
@@ -16,6 +17,11 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 # Import shared declarative base class
 from app.db.base import Base
 
+# Import related models only for static type checking.
+# These imports are not executed at runtime, avoiding circular imports.
+if TYPE_CHECKING:
+    from app.models.user import User
+    from app.models.product import Product
 
 
 # Map the Python Order class to the PostgreSQL order table
@@ -51,8 +57,6 @@ class Order(Base):
         nullable=False,
         server_default=text("1"),
     )
-
-
     # Current order status
     # PostgreSQL defaults new orders to "pending"
     status: Mapped[str] = mapped_column(

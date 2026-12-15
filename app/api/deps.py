@@ -5,10 +5,10 @@ from typing import Annotated
 from fastapi import Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer
 
-# Import SQLAlchemy Session fro database queries.
+# Import SQLAlchemy Session for database queries.
 from sqlalchemy.orm import Session
 
-# Import application database dependency.
+# Import application's database dependency.
 from app.db.session import get_db
 
 # Import the User ORM model.
@@ -18,7 +18,7 @@ from app.models.user import User
 from app.core.security import decode_access_token
 
 
-# Define the OAuth2 bearer-token exttraction mechanism.
+# Define the OAuth2 bearer-token extraction mechanism.
 # Clients must provide an access token in the Authorization header:
 # Authorization: Bearer <access_token>
 # tokenUrl identifies the future login endpoint in the OpenAPI documentation.
@@ -46,7 +46,7 @@ def get_current_user(
         User: The authenticated SQLAlchemy User instance.
 
     Raises:
-        HTTPException: If the token is invalid or the user doesnt exists.
+        HTTPException: If the token is invalid or the user does not exist.
     """
 
     # Define a consistent HTTP 401 response for authentication failures.
@@ -61,35 +61,32 @@ def get_current_user(
     # Decode the JWT and verify its signature and expiration.
     payload = decode_access_token(token)
 
-    # Reject tokens that failde validation.
+    # Reject tokens that failed validation.
     if payload is None:
         raise credentials_exception
 
     # Extract the subject claim, which contains the user's database ID.
     subject = payload.get("sub")
 
-    # The subject must be a string containing a positive integer.
-    # Reject missing, empty, non-numeric or non-positive identities.
-    if not isinstance(subject, str) or not subject.isdecimal():
+    # Require an ASCII decimal string to represent the user ID.
+    # This rejects missing, empty, Unicode-digit, and non-numeric subjects.
+    if (
+        not isinstance(subject, str)
+        or not subject.isascii()
+        or not subject.isdecimal()
+    ):
         raise credentials_exception
 
-    # Convert the subject claim to an integer.
-    # Reject excessively large numeric values instead of allowing
-    # integer conversion errors to escape as HTTP 500 responses.
-    try:
-        user_id = int(subject)
-    except ValueError:
-        raise credentials_exception
+    user_id = int(subject)
 
     # User IDs must be positive integers.
     if user_id <= 0:
         raise credentials_exception
 
     # Retrieve the user from the database.
-    # A valid JWT alone is insuffiicient: the account must still exisst.
+    # A valid JWT alone is insufficient: the account must still exist.
     user = db.get(User, user_id)
 
-    # Reject tokens belonging to user who no longer exist.
     if user is None:
         raise credentials_exception
 
@@ -108,26 +105,36 @@ def require_role(*allowed_roles: str):
         *allowed_roles: Roles permitted to access the endpoint.
 
     Returns:
-        A FastAPI dependency that validates the current uesr's role.
+        A FastAPI dependency that validates the current user's role.
 
     Raises:
+        ValueError: If no roles or invalid roles are provided.
         HTTPException: If the user does not have an allowed role.
     """
 
+    # Define the roles permitted by the application's database constraint.
+    valid_roles = {"customer", "member", "admin"}
+
+    # Require at least one permitted role.
     if not allowed_roles:
         raise ValueError("At least one allowed role must be specified")
+
+    # Reject role names that are not supported by the application.
+    if not set(allowed_roles).issubset(valid_roles):
+        raise ValueError("One or more allowed roles are invalid")
 
     def role_checker(current_user: CurrentUser) -> User:
         """
         Verify that the authenticated user has an allowed role.
         """
 
+        # Return HTTP 403 when the user's role is not permitted.
         if current_user.role not in allowed_roles:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="You do not have permission to perform this action",
             )
-
+        # Return the authenticated user to the endpoint.
         return current_user
 
     return role_checker

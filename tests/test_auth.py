@@ -100,7 +100,8 @@ def test_get_current_user_rejects_missing_suject():
         "abc",
         "-42",
         "0",
-        "42.5"
+        "42.5",
+        "１２３",
     ],
 )
 def test_get_current_user_rejects_invalid_subject(subject: str):

@@ -15,6 +15,7 @@ def admin_user():
         role="admin",
     )
 
+
 @pytest.fixture
 def member_user():
     return User(
@@ -24,6 +25,7 @@ def member_user():
         hashed_password="hashed_password",
         role="member",
     )
+
 
 def test_require_role_accepts_allowed_role(admin_user):
     role_checker = require_role("admin")
@@ -68,3 +70,8 @@ def test_require_role_rejects_empty_allowed_roles():
         match="At least one allowed role must be specified",
     ):
         require_role()
+
+
+def test_require_role_rejects_invalid_allowed_role():
+    with pytest.raises(ValueError):
+        require_role("superuser")

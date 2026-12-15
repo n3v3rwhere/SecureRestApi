@@ -1,4 +1,6 @@
 from datetime import datetime
+from typing import TYPE_CHECKING
+
 
 # Import SQLAlchemy column types and mapping tools
 from sqlalchemy import CheckConstraint, DateTime, Integer, Text, text
@@ -6,6 +8,11 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 # Import the shared declarative base class
 from app.db.base import Base
+
+# Import related models only for static type checking.
+# This avoids circular imports during application execution.
+if TYPE_CHECKING:
+    from app.models.order import Order
 
 
 # Map the Python User class to the PostgreSQL user table
@@ -59,10 +66,9 @@ class User(Base):
             name="users_role_check",
         ),
     )
-
-
-    # One user can have multiple orders
-    # The relationship is managed by SQLAlchemy ORM, which automatically handles foreign key constraints and joins
+    # Define the ORM relationship between this user and their orders.
+    # back_populates links this relationship to the Order.user attribute.
+    # SQLAlchemy uses this relationship to navigate between related objects.
     orders: Mapped[list["Order"]] = relationship(
         back_populates="user",
     )

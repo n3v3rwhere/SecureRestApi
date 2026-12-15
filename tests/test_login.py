@@ -18,7 +18,7 @@ from app.db.session import get_db
 from app.models.user import User
 
 # Import the JWT decoder to verify the token returned by login.
-from app.core.security import decode_access_token
+from app.core.security import DUMMY_PASSWORD_HASH, decode_access_token
 
 
 @pytest.fixture
@@ -128,19 +128,19 @@ def test_login_rejects_unknown_email(
     """
     Verify that login fails when the email address does not exist.
 
-    Password verification should not run when no user is found.
+    Password verification must still run against the dummy hash
+    to reduce timing differences between known and unknown accounts.
     """
 
     # Configure the database query to return no matching user.
     mock_db.scalar.return_value = None
 
-    # Track whether password verification is called.
-    verification_called = False
+    # Track the password hash used during verification.
+    verification_calls = []
 
     def mock_verify_password(plain_password, hashed_password):
-        nonlocal verification_called
-        verification_called = True
-        return True
+        verification_calls.append((plain_password, hashed_password))
+        return False
 
     # Replace the real password verification function.
     monkeypatch.setattr(
@@ -161,8 +161,12 @@ def test_login_rejects_unknown_email(
     assert response.status_code == 401
     assert response.json()["detail"] == "Incorrect email or password"
 
-    # Verify that password verification was not performed.
-    assert verification_called is False
+    # Verify that password verification ran exactly once.
+    assert len(verification_calls) == 1
+    assert verification_calls[0] == (
+        "some-password",
+        DUMMY_PASSWORD_HASH,
+    )
 
 
 def test_login_rejects_incorrect_password(

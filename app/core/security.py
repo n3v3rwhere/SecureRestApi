@@ -5,36 +5,44 @@ from datetime import datetime, timedelta, timezone
 from jose import JWTError, jwt
 
 # Import application settings containing the JWT secret key,
-# signing algorythm and access-token expiration configuration.
+# signing algorithm and access-token expiration configuration.
 from app.core.config import settings
 
 # Import CryptContext from Passlib.
 # CryptContext provides a unified interface for password hashing
-# and verification. It also manages password-hashing algorythms
+# and verification. It also manages password-hashing algorithms
 # and their configuration.
 from passlib.context import CryptContext
 
 
 # Configure the password-hashing context.
-# schemes=["bcrypt"] spicifies bcrypt as the hashing algorythm.
+# schemes=["bcrypt"] specifies bcrypt as the hashing algorithm.
 # deprecated="auto" allows Passlib to identify outdated hashing
-# algorythms if additional schemes are introduced in the future.
+# algorithms if additional schemes are introduced in the future.
 # This context is created once and reused by the application.
-# It should not be recrreated every time a password is processed.
+# It should not be recreated every time a password is processed.
 pwd_context = CryptContext(
     schemes=["bcrypt"],
     deprecated="auto",
 )
 
+# Generate a dummy bcrypt hash once when the application starts.
+# It is used for unknown accounts to make login verification
+# perform a comparable amount of password-hashing work.
+# This reduces timing differences that could reveal registered emails.
+DUMMY_PASSWORD_HASH = pwd_context.hash(
+    "dummy-password-for-login-timing-protection"
+)
+
 
 def hash_password(password: str) -> str:
     """
-    Hash a plainn-text password using bcrypt.
+    Hash a plain-text password using bcrypt.
 
-    Password hashing is one-way operation. The original password
+    Password hashing is a one-way operation. The original password
     cannot be recovered from the resulting hash.
 
-    The generated hash includes the salt and algorythm information
+    The generated hash includes the salt and algorithm information
     needed for later password verification.
 
     Args:
@@ -45,12 +53,12 @@ def hash_password(password: str) -> str:
 
     Note:
         Bcrypt has a maximum input length of 72 bytes.
-        The UserCreate schema alredy validates this limit,
-        but this function also checks it to proteect ither callers.
+        The UserCreate schema already validates this limit,
+        but this function also checks it to protect other callers.
     """
 
     # Convert the password to UTF-8 bytes and check its byte length.
-    # A character may occup more than one byte, especially when
+    # A character may occupy more than one byte, especially when
     # the password contains non-ASCII Unicode characters.
     if len(password.encode("utf-8")) > 72:
         raise ValueError("Password must not exceed 72 bytes")
@@ -62,13 +70,13 @@ def hash_password(password: str) -> str:
 
 
 def verify_password(
-        plain_password: str,
-        hashed_password: str,
+    plain_password: str,
+    hashed_password: str,
 ) -> bool:
     """
     Verify a plain-text password against a stored password hash.
 
-    This function doesnt decrypt or recover the oroginal password.
+    This function does not decrypt or recover the original password.
     Instead, Passlib uses the stored hash information to check
     whether the submitted password matches.
 
@@ -101,7 +109,6 @@ def verify_password(
         return False
 
 
-
 def create_access_token(
     data: dict,
     expires_delta: timedelta | None = None,
@@ -109,9 +116,9 @@ def create_access_token(
     """
     Create a signed JWT access token.
 
-    The token contains the provided claims aand an expiiration timestamp.
-    Its signed using the application's configured secret key
-    and signing algorythm.
+    The token contains the provided claims and an expiration timestamp.
+    It is signed using the application's configured secret key
+    and signing algorithm.
 
     Args:
         data: Dictionary containing the claims to include in the token.
@@ -120,11 +127,11 @@ def create_access_token(
                        If omitted, the configured default expiration time is used.
 
     Returns:
-        str:  A signed JWT access token.
+        str: A signed JWT access token.
     """
 
-    # Create a cope of the input dictionary.
-    # This prevents modifications to the caller's oroginal dictionary.
+    # Create a copy of the input dictionary.
+    # This prevents modifications to the caller's original dictionary.
     to_encode = data.copy()
 
     # Calculate the expiration timestamp.
@@ -138,11 +145,11 @@ def create_access_token(
         )
 
     # Add the expiration claim to the token payload.
-    # JWT uses the "exp" claim to datetime when a token expires.
+    # JWT uses the "exp" claim to specify when a token expires.
     to_encode.update({"exp": expire})
 
-    # Encode and sign the token usiing the configured secret key
-    # and signing algorythm.
+    # Encode and sign the token using the configured secret key
+    # and signing algorithm.
     encoded_jwt = jwt.encode(
         to_encode,
         settings.SECRET_KEY,

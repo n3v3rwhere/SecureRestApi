@@ -10,11 +10,12 @@ from fastapi.security import OAuth2PasswordRequestForm
 
 # Import SQLAlchemy tools for database queries and sessions.
 from sqlalchemy import select
-from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
 
 # Import application dependencies, models, security functions and schemas.
 from app.core.security import (
+    DUMMY_PASSWORD_HASH,
     create_access_token,
     hash_password,
     verify_password,
@@ -38,8 +39,6 @@ router = APIRouter(
     response_model=UserResponse,
     status_code=status.HTTP_201_CREATED,
 )
-
-
 def register(
     user_data: UserCreate,
     db: Annotated[Session, Depends(get_db)],
@@ -99,6 +98,7 @@ def register(
     # Convert the ORM object into public response schema.
     return UserResponse.model_validate(new_user)
 
+
 @router.post("/login", response_model=Token)
 def login(
     # Read the submitted username and password from OAuth2 form data.
@@ -135,19 +135,28 @@ def login(
     statement = select(User).where(User.email == form_data.username)
     user = db.scalar(statement)
 
-    # Reject unknown users and incorrect passwords with the same response.
-    # This returns the same error response for both failure scenarios.
-    if user is None or not verify_password(
+    # Use the real password hash for existing users.
+    # Use a dummy hash for unknown users to reduce timing differences.
+    password_hash = (
+        user.hashed_password
+        if user is not None
+        else DUMMY_PASSWORD_HASH
+    )
+
+    # Always perform password verification, even if the user does not exist.
+    password_valid = verify_password(
         form_data.password,
-        user.hashed_password,
-    ):
+        password_hash,
+    )
+
+    if user is None or not password_valid:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect email or password",
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    # Create a JWT containing the authenticated user's dtabase ID.
+    # Create a JWT containing the authenticated user's database ID.
     # The subject claim is stored as a string, as expected by JWT standards.
     access_token = create_access_token(
         data={"sub": str(user.id)},

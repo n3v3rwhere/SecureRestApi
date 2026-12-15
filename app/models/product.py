@@ -1,7 +1,6 @@
 from datetime import datetime
-
-# Import Decimal for precise monetary values
 from decimal import Decimal
+from typing import TYPE_CHECKING
 
 # Import SQLAlchemy column types and constraint tools
 from sqlalchemy import (
@@ -18,6 +17,11 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 # Import the shared declarative base class
 from app.db.base import Base
+
+# Import related models only for static type checking.
+# This avoids circular imports during application execution.
+if TYPE_CHECKING:
+    from app.models.order import Order
 
 
 # Map the Python Product class to the PostgreSQL product table
@@ -81,7 +85,9 @@ class Product(Base):
         ),
     )
 
-    # One product can appear in multiple orders
+    # Define the ORM relationship between this product and its orders.
+    # back_populates links this relationship to the Order.product attribute.
+    # SQLAlchemy uses this relationship to navigate between related objects.
     orders: Mapped[list["Order"]] = relationship(
         back_populates="product",
     )
