@@ -70,7 +70,7 @@ def verify_password(
 
     This function doesnt decrypt or recover the oroginal password.
     Instead, Passlib uses the stored hash information to check
-    whether the sumitted password matches.
+    whether the submitted password matches.
 
     Args:
         plain_password: The password submitted during authentication.
@@ -78,17 +78,28 @@ def verify_password(
 
     Returns:
         bool: True if the password matches; otherwise, False.
+
+    Security:
+        - Rejects passwords exceeding bcrypt's 72-byte limit.
+        - Returns False for unrecognized password hash formats.
+        - Does not expose internal hashing errors to API clients.
     """
 
     # Reject passwords exceeding bcrypt's 72-byte input limit.
-    # Returning False prevents an oversized login attemt from
-    # causing a password verification error.
-    if len(plain_password.encode("utf-8")) >72:
+    # UTF-8 characters can occupy more than one byte.
+    if len(plain_password.encode("utf-8")) > 72:
         return False
 
-    # Compare the submitted password with the stored hash.
-    # Passlib handles the salt and bcrypt verification internally.
-    return pwd_context.verify(plain_password, hashed_password)
+    try:
+        # Compare the submitted password with the stored hash.
+        # Passlib handles the salt and bcrypt verification internally.
+        return pwd_context.verify(plain_password, hashed_password)
+
+    except ValueError:
+        # Reject unknown or malformed password hash formats.
+        # These errors indicate that the stored hash cannot be verified.
+        return False
+
 
 
 def create_access_token(
@@ -145,35 +156,36 @@ def decode_access_token(token: str) -> dict | None:
     """
     Decode and validate a JWT access token.
 
-    The function verifies the token's ssignature and expiration.
-    Invalid, expired or incorrectly signed tokens are rejected.
+    The function verifies:
+    1. The token signature.
+    2. The configured signing algorithm.
+    3. The expiration claim.
+    4. The presence of the expiration claim itself.
 
     Args:
         token: JWT access token supplied by the client.
 
     Returns:
         dict | None:
-            The decoded token payload when validation secceeds.
+            Decoded token payload when validation succeeds.
             None when the token is invalid or expired.
 
     """
 
     try:
-        # Deecode the JWT using the same secret key and algorythm
-        # that were used when creating the token.
-        # python-jose automatically validates the token sinature
-        # and expiration claim.
+        # Decode the JWT and validate its signature and expiration.
+        # require_exp=True ensures that tokens without an expiration
+        # claim are rejected instead of being accepted indefinitely.
         payload = jwt.decode(
             token,
             settings.SECRET_KEY,
             algorithms=[settings.ALGORITHM],
+            options={"require_exp": True},
         )
 
         return payload
 
     except JWTError:
-        # JWTError covers invalid signatures, expired tokens,
-        # malformed tokens and other JWT validation failures.
-        # Returning None allows authentication dependencies
-        # to handle invalid tokens without expossing internal errors.
+        # Reject invalid signature, expired tokens, missing expiration
+        # claims, malformed tokens, and other JWT validation failures.
         return None

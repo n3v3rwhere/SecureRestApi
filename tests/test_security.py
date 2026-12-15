@@ -254,3 +254,28 @@ def test_decode_access_token_rejects_malformed_token():
     malformed_token = "this-is-not-a-valid-jwt"
 
     assert decode_access_token(malformed_token) is None
+
+
+def test_verify_password_rejects_unknown_hash():
+    """Return False when the stored hash uses an unknown format."""
+
+    result = verify_password(
+        "ValidPassword123!",
+        "invalid_hash_format",
+    )
+
+    assert result is False
+
+
+def test_decode_access_token_rejects_token_without_expiration():
+    """Reject JWTs that do not contain an expiration claim."""
+
+    # Create a signed JWT without an expiration claim.
+    token = jwt.encode(
+        {"sub": "1"},
+        settings.SECRET_KEY,
+        algorithm=settings.ALGORITHM,
+    )
+
+    # A token without exp must not be accepted.
+    assert decode_access_token(token) is None
