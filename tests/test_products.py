@@ -10,7 +10,7 @@ from types import SimpleNamespace
 # Import MagicMock to simulate database sessions and users.
 from unittest.mock import MagicMock
 
-# Import pytest for fixtures and paramaetrized tests.
+# Import pytest for fixtures and parameterized tests.
 import pytest
 
 # Import the Product ORM model.
@@ -62,7 +62,6 @@ def mock_user():
     return user
 
 
-
 @pytest.fixture
 def client(mock_db, mock_user):
     """
@@ -87,7 +86,6 @@ def client(mock_db, mock_user):
     app.dependency_overrides[get_db] = override_get_db
     app.dependency_overrides[get_current_user] = override_get_current_user
 
-
     # Create the HTTP test client.
     with TestClient(app) as test_client:
         yield test_client
@@ -102,7 +100,7 @@ def sample_product():
     Create a sample product object with all response fields.
 
     SimpleNamespace provides attributes that Pydantic
-    can read useing from_attributes=True.
+    can read using from_attributes=True.
     """
     return SimpleNamespace(
         id=1,
@@ -117,7 +115,7 @@ def sample_product():
 
 def test_list_products_returns_products(client, mock_db, sample_product):
     """
-    Verify that the product listing endpoint returns product.
+    Verify that the product listing endpoint returns products.
     """
     # Configure the database query to return one product.
     mock_db.scalars.return_value.all.return_value = [sample_product]
@@ -125,10 +123,10 @@ def test_list_products_returns_products(client, mock_db, sample_product):
     # Request the product list.
     response = client.get("/products/")
 
-    # Verify succssful response.
+    # Verify successful response.
     assert response.status_code == 200
 
-    # Verify the reurned product data.
+    # Verify the returned product data.
     products = response.json()
 
     assert len(products) == 1
@@ -153,14 +151,14 @@ def test_list_products_returns_empty_list(client, mock_db):
     # Request the product list.
     response = client.get("/products/")
 
-    # Verify succesful response with an empty list.
+    # Verify successful response with an empty list.
     assert response.status_code == 200
     assert response.json() == []
 
 
 def test_list_products_applies_pagination(client, mock_db):
     """
-    Verify that limit and offset are apllied to the SQL query.
+    Verify that limit and offset are applied to the SQL query.
     """
     # Configure the database query to return no products.
     mock_db.scalars.return_value.all.return_value = []
@@ -182,6 +180,21 @@ def test_list_products_applies_pagination(client, mock_db):
     # Verify the pagination parameter values.
     assert 10 in statement.compile().params.values()
     assert 20 in statement.compile().params.values()
+
+
+def test_list_products_uses_default_pagination(client, mock_db):
+    """Verify that default pagination values are applied."""
+    mock_db.scalars.return_value.all.return_value = []
+
+    response = client.get("/products/")
+
+    assert response.status_code == 200
+
+    statement = mock_db.scalars.call_args.args[0]
+    parameters = statement.compile().params
+
+    assert 20 in parameters.values()
+    assert 0 in parameters.values()
 
 
 def test_list_products_filters_by_category(client, mock_db):
@@ -235,13 +248,13 @@ def test_get_product_returns_product(client, mock_db, sample_product):
     Verify that an existing product can be retrieved by ID.
     """
 
-    # Cinfigure the database lookup to return the product.
+    # Configure the database lookup to return the product.
     mock_db.get.return_value = sample_product
 
     # Request the product by its ID.
     response = client.get("/products/1")
 
-    # verify successful response.
+    # Verify successful response.
     assert response.status_code == 200
 
     # Verify the returned product.
@@ -252,12 +265,10 @@ def test_get_product_returns_product(client, mock_db, sample_product):
     mock_db.get.assert_called_once_with(Product, 1)
 
 
-
 def test_product_returns_404_for_unknown_id(client, mock_db):
     """
     Verify that an unknown product ID returns HTTP 404.
     """
-
     # Configure the database lookup to return no product.
     mock_db.get.return_value = None
 
@@ -300,8 +311,7 @@ def test_list_products_requires_authentication(mock_db):
     with TestClient(app) as test_client:
         response = test_client.get("/products/")
 
-
-    # Verify that the request is rejeted without credentials.
+    # Verify that the request is rejected without credentials.
     assert response.status_code == 401
 
 
@@ -322,6 +332,25 @@ def test_get_product_requires_authentication(mock_db):
     with TestClient(app) as test_client:
         response = test_client.get("/products/1")
 
-
     # Verify that the request is rejected without credentials.
     assert response.status_code == 401
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("POST", "/products/"),
+        ("PUT", "/products/1"),
+        ("PATCH", "/products/1"),
+        ("DELETE", "/products/1"),
+    ],
+)
+def test_products_api_does_not_expose_write_operations(
+    client,
+    method,
+    path,
+):
+    """Verify that product creation, updates, and deletion are unavailable."""
+    response = client.request(method, path)
+
+    assert response.status_code == 405
