@@ -4,7 +4,7 @@ from typing import Annotated
 # Import FastAPI tools for routing, dependency injection and HTTP responses.
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
 
-# Import SQLAlchemy Session for database operations.
+# Import SQL query construction and row-level locking support.
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -47,6 +47,26 @@ router = APIRouter(
 )
 
 
+def get_locked_product(
+    db: Session,
+    product_id: int,
+) -> Product | None:
+    """
+    Retrieve and lock a product row for inventory updates.
+
+    The row-level lock prevents concurrent transactions from
+    modifying the same product inventory simultaneously.
+    """
+
+    statement = (
+        select(Product)
+        .where(Product.id == product_id)
+        .with_for_update()
+    )
+
+    return db.scalar(statement)
+
+
 @router.post(
     "/",
     response_model=OrderResponse,
@@ -61,46 +81,67 @@ def create_order(
     db: Annotated[Session, Depends(get_db)],
 ) -> OrderResponse:
     """
-    Create an order for the authenticated user.
+    Create an order and reserve the required product inventory.
 
-    The user's ID is obtained from the authentication dependency.
-    The client cannot specify the order owner or initial status.
+    The product row is locked during the transaction to prevent
+    concurrent requests from overselling available stock.
     """
 
-    # Check whether the requested product exists.
-    product = db.get(Product, order_data.product_id)
+    try:
+        # Retrieve and lock the product row for this transaction.
+        product = get_locked_product(db, order_data.product_id)
 
-    # Return HTTP 404 if the product does not exist.
-    if product is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Product not found",
+        # Reject requests for nonexistent products.
+        if product is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Product not found",
+            )
+
+        # Ensure sufficient inventory is available.
+        if product.stock < order_data.quantity:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Insufficient product stock",
+            )
+
+        # Reserve the requested inventory.
+        product.stock -= order_data.quantity
+
+        # Create the order using the authenticated user's ID.
+        new_order = Order(
+            user_id=current_user.id,
+            product_id=product.id,
+            quantity=order_data.quantity,
         )
 
-    # Create the order using the authenticated user's ID.
-    # The database supplies the default status and creation timestamp.
-    new_order = Order(
-        user_id=current_user.id,
-        product_id=order_data.product_id,
-        quantity=order_data.quantity,
-    )
+        # Add the order to the same transaction.
+        db.add(new_order)
 
-    # Add the new order to the current database session.
-    db.add(new_order)
+        # Send pending changes to the database without committing.
+        db.flush()
 
-    # Commit the transaction to persist the order.
-    try:
+        # Retrieve database-generated values.
+        db.refresh(new_order)
+
+        # Build the response before committing the transaction.
+        response = OrderResponse.model_validate(new_order)
+
+        # Persist both the inventory change and the new order.
         db.commit()
-    except SQLAlchemyError:
-        # Roll back the transaction if the database operation fails.
+
+        return response
+
+    except HTTPException:
+        # Roll back any pending transaction changes before propagating
+        # an expected HTTP error.
         db.rollback()
         raise
 
-    # Refresh the ORM object to retrieve database-generated values.
-    db.refresh(new_order)
-
-    # Validate and return the created order.
-    return OrderResponse.model_validate(new_order)
+    except SQLAlchemyError:
+        # Roll back both inventory and order changes on database failure.
+        db.rollback()
+        raise
 
 
 @router.get(
@@ -147,6 +188,7 @@ def list_orders(
         for order in orders
     ]
 
+
 @router.patch("/{order_id}", response_model=OrderResponse)
 def update_order(
     order_id: Annotated[int, Path(gt=0)],
@@ -171,75 +213,169 @@ def update_order(
             detail="At least one field must be provided",
         )
 
-    # Retrieve the requested order.
-    order = db.get(Order, order_id)
-
-    if order is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Order not found",
+    try:
+        # Retrieve and lock the order row for this transaction.
+        statement = (
+            select(Order)
+            .where(Order.id == order_id)
+            .with_for_update()
         )
 
-    # Restrict non-administrators to their own orders.
-    if current_user.role != "admin" and order.user_id != current_user.id:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Order not found"
-        )
+        order = db.scalar(statement)
 
-    # Normalize the current status to an enum.
-    current_status = OrderStatus(order.status)
+        if order is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Order not found",
+            )
 
-    # Enforce business rules based on the user's role.
-    if current_user.role == "admin":
+        # Restrict non-administrators to their own orders.
+        if current_user.role != "admin" and order.user_id != current_user.id:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Order not found",
+            )
 
-        # Validate administrator status transitions.
-        if "status" in update_data:
-            allowed_transitions = ADMIN_ORDER_TRANSITIONS[current_status]
+        # Normalize the current status to an enum.
+        current_status = OrderStatus(order.status)
 
-            if update_data["status"] not in allowed_transitions:
+        # Enforce business rules based on the user's role.
+        if current_user.role == "admin":
+
+            # Validate administrator status transitions.
+            if "status" in update_data:
+                allowed_transitions = ADMIN_ORDER_TRANSITIONS[current_status]
+
+                if update_data["status"] not in allowed_transitions:
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail=(
+                            f"Cannot transition order from "
+                            f"{current_status.value} to "
+                            f"{update_data['status'].value}"
+                        ),
+                    )
+
+        else:
+            # Only pending orders can be modified by customers and members.
+            if current_status != OrderStatus.PENDING:
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
-                    detail=(
-                        f"Cannot transition order from "
-                        f"{current_status.value} to "
-                        f"{update_data['status'].value}"
-                    ),
+                    detail="Only pending orders can be modified",
                 )
 
-    else:
-        # Only pending orders can be modified by customers and members.
-        if current_status != OrderStatus.PENDING:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Only pending orders can be modified",
-            )
+            # Non-administrators can only cancel their own pending orders.
+            if (
+                "status" in update_data
+                and update_data["status"] != OrderStatus.CANCELLED
+            ):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Only administrators can change order status",
+                )
 
-        # Non-administrators can only cancel their own pending orders.
-        if (
-            "status" in update_data
-            and update_data["status"] != OrderStatus.CANCELLED
-        ):
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Only administrators can change order status",
-            )
-
-    # Apply the permitted updates.
-    for field, value in update_data.items():
-        setattr(order, field, value)
-
-    # Persist the changes.
-    try:
-        db.commit()
-    except SQLAlchemyError:
+    except HTTPException:
+        # Release the order lock and clear the failed transaction.
         db.rollback()
         raise
 
-    db.refresh(order)
+    except SQLAlchemyError:
+        # Roll back if the order query fails.
+        db.rollback()
+        raise
 
-    return OrderResponse.model_validate(order)
+    # Track the product row if an inventory adjustment is required.
+    product = None
 
+    try:
+        # Adjust inventory when the order quantity changes.
+        if "quantity" in update_data:
+            # Quantity changes are allowed only for pending orders.
+            if current_status != OrderStatus.PENDING:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Only pending orders can have their quantity changed",
+                )
+
+            # Calculate the difference between the new and current quantities.
+            quantity_difference = update_data["quantity"] - order.quantity
+
+            # Lock the product row before changing its inventory.
+            if quantity_difference != 0:
+                product = get_locked_product(db, order.product_id)
+
+                if product is None:
+                    raise HTTPException(
+                        status_code=status.HTTP_404_NOT_FOUND,
+                        detail="Product not found",
+                    )
+
+                # Reject quantity increases when stock is insufficient.
+                if quantity_difference > 0 and product.stock < quantity_difference:
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail="Insufficient product stock",
+                    )
+
+                # A positive difference consumes stock.
+                # A negative difference restores stock.
+                product.stock -= quantity_difference
+
+        # Restore inventory when an order is cancelled.
+        if (
+            "status" in update_data
+            and update_data["status"] == OrderStatus.CANCELLED
+            and current_status in {
+                OrderStatus.PENDING,
+                OrderStatus.PAID,
+            }
+        ):
+            # Reuse the product row if it was already locked above.
+            if product is None:
+                product = get_locked_product(db, order.product_id)
+
+            if product is None:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Product not found",
+                )
+
+            # Restore the quantity reserved by this order.
+            # Use the requested quantity if it is also being updated.
+            quantity_to_restore = update_data.get(
+                "quantity",
+                order.quantity,
+            )
+
+            product.stock += quantity_to_restore
+
+        # Apply the permitted order updates.
+        for field, value in update_data.items():
+            setattr(order, field, value)
+
+        # Flush changes to the database without committing the transaction.
+        db.flush()
+
+        # Retrieve database-generated values while the transaction is active.
+        db.refresh(order)
+
+        # Validate the response before committing the transaction.
+        response = OrderResponse.model_validate(order)
+
+        # Commit inventory and order changes atomically.
+        db.commit()
+
+        return response
+
+    except HTTPException:
+        # Roll back both inventory and order changes on HTTP errors.
+        db.rollback()
+        raise
+
+    except SQLAlchemyError:
+        # Roll back both inventory and order changes on database errors.
+        db.rollback()
+        raise
 
 
 @router.delete("/{order_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -256,44 +392,73 @@ def delete_order(
 
     Admins can delete orders belonging to any user.
     Only pending and cancelled orders can be deleted.
+
+    Deleting a pending order restores its reserved inventory.
+    Deleting a cancelled order does not restore inventory again.
     """
 
-    # Retrieve the requested order.
-    order = db.get(Order, order_id)
-
-    # Return 404 if the order does not exist.
-    if order is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Order not found",
-        )
-
-    # Prevent customers and members from deleting other users' orders.
-    if current_user.role != "admin" and order.user_id != current_user.id:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Order not found",
-        )
-
-    # Normalize the order status to the OrderStatus enum.
-    current_status = OrderStatus(order.status)
-
-    # Only pending and cancelled orders can be deleted.
-    if current_status not in {
-        OrderStatus.PENDING,
-        OrderStatus.CANCELLED,
-    }:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Only pending or cancelled orders can be deleted",
-        )
-
-    # Delete the order and persist the transaction.
     try:
+        # Retrieve and lock the order row to prevent concurrent modifications.
+        statement = (
+            select(Order)
+            .where(Order.id == order_id)
+            .with_for_update()
+        )
+
+        order = db.scalar(statement)
+
+        # Return 404 if the order does not exist.
+        if order is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Order not found",
+            )
+
+        # Prevent customers and members from deleting other users' orders.
+        if current_user.role != "admin" and order.user_id != current_user.id:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Order not found",
+            )
+
+        # Normalize the order status to the OrderStatus enum.
+        current_status = OrderStatus(order.status)
+
+        # Only pending and cancelled orders can be deleted.
+        if current_status not in {
+            OrderStatus.PENDING,
+            OrderStatus.CANCELLED,
+        }:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Only pending or cancelled orders can be deleted",
+            )
+
+        # Restore reserved inventory when deleting a pending order.
+        if current_status == OrderStatus.PENDING:
+            # Lock the product row before modifying its stock.
+            product = get_locked_product(db, order.product_id)
+
+            if product is None:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Product not found",
+                )
+
+            # Return the order's reserved quantity to available stock.
+            product.stock += order.quantity
+
+        # Delete the order in the same transaction as the stock update.
         db.delete(order)
         db.commit()
+
+    except HTTPException:
+        # Roll back inventory and order changes on expected HTTP errors.
+        db.rollback()
+        raise
+
     except SQLAlchemyError:
-        # Roll back the transaction if the database operation fails.
+        # Roll back the transaction if a database operation fails.
         db.rollback()
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
