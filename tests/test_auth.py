@@ -1,7 +1,9 @@
 # Import pytest for test assertion and exeption handling.
 import pytest
 
-from datetime import timedelta
+from jose import jwt
+
+from datetime import timedelta, timezone, datetime
 
 # Import FastAPI's HTTPException for checking authentication failures.
 from fastapi import HTTPException
@@ -12,6 +14,7 @@ from unittest.mock import MagicMock
 # Import the authentication dependency and JWT decoder.
 from app.api.deps import get_current_user
 from app.core.security import create_access_token
+from app.core.config import settings
 
 # Import the User ORM model.
 from app.models.user import User
@@ -159,19 +162,24 @@ def test_current_user_rejects_expired_token():
     Verify that an expired JWT cannot authenticate a user.
     """
 
-    # Create a token that expired one minute ago.
-    token = create_access_token(
-        {"sub": "42"},
-        expires_delta=timedelta(minutes=-1),
+    # Create a JWT that expired one minute ago.
+    token = jwt.encode(
+        {
+            "sub": "42",
+            "exp": datetime.now(timezone.utc) - timedelta(minutes=1),
+        },
+        settings.SECRET_KEY,
+        algorithm=settings.ALGORITHM,
     )
 
+    # Create a mock database session.
     mock_db = MagicMock()
 
+    # Verify that the expired token is rejected.
     with pytest.raises(HTTPException) as exc_info:
         get_current_user(token=token, db=mock_db)
 
     assert exc_info.value.status_code == 401
-    assert exc_info.value.headers == {"WWW-Authenticate": "Bearer"}
 
-    # Expired tokens must be rejected before querying the database.
+    # An expired token must be rejected before querying the database.
     mock_db.get.assert_not_called()

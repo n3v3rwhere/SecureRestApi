@@ -1,11 +1,8 @@
 # Import pytest to test expected errors and parameterized test cases.
 import pytest
 
-# Import the password hashing and verification functions.
-from app.core.security import hash_password, verify_password
-
 # Import timedelta to create tokens with custom expiration durations.
-from datetime import timedelta
+from datetime import timedelta, datetime, timezone
 
 # Import jwt to generate a token with an invalid signature for testinng.
 from jose import jwt
@@ -13,10 +10,12 @@ from jose import jwt
 # Import application settings to access the configured JWT secret key
 # and signing algorithm.
 from app.core.config import settings
-
-#  Import the JWT crreation and decoding functions.
-from app.core.security import create_access_token, decode_access_token
-
+from app.core.security import (
+    create_access_token,
+    decode_access_token,
+    hash_password,
+    verify_password,
+)
 
 
 def test_hash_password_returns_hash():
@@ -199,10 +198,6 @@ def test_create_access_token_with_custom_expiration():
         algorithms=[settings.ALGORITHM],
     )
 
-    # Verify that the expiration is approximately 15 minutes
-    # after the token was created.
-    from datetime import datetime, timezone
-
     expiration = datetime.fromtimestamp(
         decoded["exp"],
         tz=timezone.utc,
@@ -213,17 +208,51 @@ def test_create_access_token_with_custom_expiration():
     assert timedelta(minutes=14) < remaining_time <= timedelta(minutes=15)
 
 
+def test_create_access_token_rejects_zero_expiration():
+    """
+    Verify that a zero-duration token expiration is rejected.
+    """
+
+    with pytest.raises(
+        ValueError,
+        match="Token expiration must be positive",
+    ):
+        create_access_token(
+            {"sub": "123"},
+            expires_delta=timedelta(0),
+        )
+
+
+def test_create_access_token_rejects_negative_expiration():
+    """
+    Verify that a negative token expiration duration is rejected.
+    """
+
+    with pytest.raises(
+        ValueError,
+        match="Token expiration must be positive",
+    ):
+        create_access_token(
+            {"sub": "123"},
+            expires_delta=timedelta(minutes=-1),
+        )
+
+
 def test_decode_access_token_rejects_expired_token():
     """
-    Verify that an expired token is rejeted.
+    Verify that an expired token is rejected during decoding.
     """
 
-    token_data = {"sub": "123"}
-
-    # Create a token that expired one minute ago.
-    expired_token = create_access_token(
-        token_data,
-        expires_delta=timedelta(minutes=-1),
+    # Create a JWT that expired one minute ago.
+    # Direct encoding is used because create_access_token
+    # correctly rejects negative expiration durations.
+    expired_token = jwt.encode(
+        {
+            "sub": "123",
+            "exp": datetime.now(timezone.utc) - timedelta(minutes=1),
+        },
+        settings.SECRET_KEY,
+        algorithm=settings.ALGORITHM,
     )
 
     # An expired token must not return a valid payload.

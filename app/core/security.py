@@ -134,6 +134,10 @@ def create_access_token(
     # This prevents modifications to the caller's original dictionary.
     to_encode = data.copy()
 
+    # Reject zero or negative custom token expiration durations.
+    if expires_delta is not None and expires_delta <= timedelta(0):
+        raise ValueError("Token expiration must be positive")
+
     # Calculate the expiration timestamp.
     # Use the custom expiration duration when provided.
     # Otherwise, use the application's configured default.
