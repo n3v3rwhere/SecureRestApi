@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 from sqlalchemy import (
     CheckConstraint,
     DateTime,
+    Index,
     Integer,
     Numeric,
     Text,
@@ -83,6 +84,7 @@ class Product(Base):
             "stock >= 0",
             name="products_stock_check",
         ),
+        Index("idx_products_category", "category"),
     )
 
     # Define the ORM relationship between this product and its orders.
