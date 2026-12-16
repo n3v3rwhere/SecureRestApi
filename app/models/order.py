@@ -6,6 +6,7 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     Text,
     text,
@@ -81,6 +82,33 @@ class Order(Base):
         CheckConstraint(
             "status IN ('pending', 'paid', 'shipped', 'delivered', 'cancelled')",
             name="orders_status_check",
+        ),
+        Index(
+            "idx_orders_user_created_id",
+            "user_id",
+            "created_at",
+            "id",
+            postgresql_ops={
+                "created_at": "DESC",
+                "id": "DESC",
+            },
+        ),
+        Index(
+            "idx_orders_created_id",
+            "created_at",
+            "id",
+            postgresql_ops={
+                "created_at": "DESC",
+                "id": "DESC",
+            },
+        ),
+        Index(
+            "idx_orders_product_id",
+            "product_id",
+        ),
+        Index(
+            "idx_orders_status",
+            "status",
         ),
     )
 

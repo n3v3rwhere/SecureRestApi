@@ -18,3 +18,26 @@ def test_integration_database_has_expected_tables(integration_engine):
         "products",
         "orders",
     }
+
+
+def test_integration_database_has_expected_order_indexes(integration_engine):
+    """
+    Verify that PostgreSQL created all expected secondary indexes
+    on the orders table from the SQLAlchemy ORM metadata.
+    """
+
+    inspector = inspect(integration_engine)
+
+    indexes = inspector.get_indexes("orders")
+
+    index_names = {
+        index["name"]
+        for index in indexes
+    }
+
+    assert index_names == {
+        "idx_orders_created_id",
+        "idx_orders_product_id",
+        "idx_orders_status",
+        "idx_orders_user_created_id",
+    }
