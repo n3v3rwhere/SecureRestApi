@@ -138,10 +138,13 @@ def create_order(
         db.rollback()
         raise
 
-    except SQLAlchemyError:
-        # Roll back both inventory and order changes on database failure.
+    except SQLAlchemyError as exc:
+        # Roll back inventory and order changes on database failure.
         db.rollback()
-        raise
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to create order",
+        ) from exc
 
 
 @router.get(
@@ -193,7 +196,10 @@ def list_orders(
 def update_order(
     order_id: Annotated[int, Path(gt=0)],
     order_data: OrderUpdate,
-    current_user: CurrentUser,
+    current_user: Annotated[
+        User,
+        Depends(require_role("customer", "member", "admin")),
+    ],
     db: Annotated[Session, Depends(get_db)],
 ) -> OrderResponse:
     """
@@ -279,10 +285,13 @@ def update_order(
         db.rollback()
         raise
 
-    except SQLAlchemyError:
+    except SQLAlchemyError as exc:
         # Roll back if the order query fails.
         db.rollback()
-        raise
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to update order",
+        ) from exc
 
     # Track the product row if an inventory adjustment is required.
     product = None
@@ -372,10 +381,13 @@ def update_order(
         db.rollback()
         raise
 
-    except SQLAlchemyError:
-        # Roll back both inventory and order changes on database errors.
+    except SQLAlchemyError as exc:
+        # Roll back inventory and order changes on database errors.
         db.rollback()
-        raise
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to update order",
+        ) from exc
 
 
 @router.delete("/{order_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -457,12 +469,12 @@ def delete_order(
         db.rollback()
         raise
 
-    except SQLAlchemyError:
+    except SQLAlchemyError as exc:
         # Roll back the transaction if a database operation fails.
         db.rollback()
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to delete order",
-        )
+        ) from exc
 
     return None

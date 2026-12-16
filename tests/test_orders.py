@@ -341,15 +341,17 @@ def test_create_order_rolls_back_after_commit_failure(
     # Simulate a database commit failure.
     mock_db.commit.side_effect = SQLAlchemyError("Database failure")
 
-    # The test client propagates the simulated database exception.
-    with pytest.raises(SQLAlchemyError, match="Database failure"):
-        client.post(
-            "/orders/",
-            json={
-                "product_id": 7,
-                "quantity": 1,
-            },
-        )
+    # Database failures should return a generic HTTP 500 response.
+    response = client.post(
+        "/orders/",
+        json={
+            "product_id": 7,
+            "quantity": 1,
+        },
+    )
+
+    assert response.status_code == 500
+    assert response.json()["detail"] == "Failed to create order"
 
     # Verify that the transaction was rolled back.
     mock_db.flush.assert_called_once()
@@ -829,11 +831,14 @@ def test_update_rolls_back_after_commit_failure(
     mock_db.scalar.side_effect = [sample_order, sample_product]
     mock_db.commit.side_effect = SQLAlchemyError("Database failure")
 
-    with pytest.raises(SQLAlchemyError, match="Database failure"):
-        client.patch(
-            "/orders/101",
-            json={"quantity": 5},
-        )
+    # Database failures should return a generic HTTP 500 response.
+    response = client.patch(
+        "/orders/101",
+        json={"quantity": 5},
+    )
+
+    assert response.status_code == 500
+    assert response.json()["detail"] == "Failed to update order"
 
     # Verify that the transaction reached the commit operation.
     mock_db.flush.assert_called_once()
