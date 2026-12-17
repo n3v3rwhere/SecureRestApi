@@ -1,4 +1,4 @@
-# Import pytest for test assertion and exeption handling.
+# Import pytest for test assertion and exception handling.
 import pytest
 
 from jose import jwt
@@ -41,7 +41,7 @@ def test_get_current_user_returns_user_for_valid_token():
     returns the corresponding database user.
     """
 
-    # Create a JWT containing the user's databse ID.
+    # Create a JWT containing the user's database ID.
     token = create_access_token({"sub": "42"})
 
     # Create a mock database session and user.
@@ -70,7 +70,7 @@ def test_get_current_user_rejects_invalid_token():
 
     with pytest.raises(HTTPException) as exc_info:
         get_current_user(
-            token="invaalid.jwt.token",
+            token="invalid.jwt.token",
             db=mock_db,
         )
 
@@ -81,7 +81,7 @@ def test_get_current_user_rejects_invalid_token():
     mock_db.get.assert_not_called()
 
 
-def test_get_current_user_rejects_missing_suject():
+def test_get_current_user_rejects_missing_subject():
     """
     Verify that a token without a subject claim is rejected.
     """
@@ -109,7 +109,7 @@ def test_get_current_user_rejects_missing_suject():
 )
 def test_get_current_user_rejects_invalid_subject(subject: str):
     """
-    Verify that invalid user identifies in the subject claim are rejected.
+    Verify that invalid user identifiers in the subject claim are rejected.
     """
 
     token = create_access_token({"sub": subject})

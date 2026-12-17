@@ -1,4 +1,4 @@
-# Import Generator to describe a function thaat yileds database sessions.
+# Import Generator to describe a function that yields database sessions.
 from collections.abc import Generator
 
 # Import Session, the SQLAlchemy class used to interact with database.
@@ -15,15 +15,15 @@ def get_db() -> Generator[Session, None, None]:
     The session is created when the request starts and closed
     automatically after the request has finished.
 
-    Using a generator with yield allows FastPI to manage
+    Using a generator with yield allows FastAPI to manage
     the dependency lifecycle.
     """
 
     # Create a new database session.
     db = SessionLocal()
     try:
-        # Provide the session to the API endponit
+        # Provide the session to the API endpoint
         yield db
     finally:
-        # Always close the session, even if an exeption occurs.
+        # Always close the session, even if an exception occurs.
         db.close()
