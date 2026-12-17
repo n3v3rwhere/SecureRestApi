@@ -1,25 +1,26 @@
 # Secure REST API
 
-A secure REST API built with **FastAPI, PostgreSQL, SQLAlchemy, and Pydantic v2**. The project implements JWT-based authentication, role-based access control (RBAC), read-only product endpoints, and order management with transactional inventory handling.
+A secure REST API built with **FastAPI, PostgreSQL, SQLAlchemy, and Pydantic v2**. This project demonstrates REST API development, JWT authentication, role-based authorization, database integration, request validation, and transactional order management with concurrent inventory protection.
 
 ## Features
 
-- User registration and login
+- User registration and authentication
 - JWT access-token authentication
 - Secure password hashing with bcrypt
 - Role-based authorization (`customer`, `member`, `admin`)
+- Current authenticated user endpoint
 - User-specific order ownership
-- Administrative access to all orders
-- Order creation, retrieval, updating, and deletion
+- Administrative access to orders belonging to all users
+- Complete order CRUD operations
 - Order status transition validation
 - Atomic inventory reservation and restoration
 - PostgreSQL row-level locking for concurrent inventory operations
 - Read-only product endpoints
 - Product filtering and pagination
 - Request validation and response serialization with Pydantic v2
-- PostgreSQL integration tests
-- Concurrent inventory and order API tests
+- PostgreSQL integration and concurrency tests
 - Interactive API documentation
+- Postman collection for API demonstration
 
 ## Technology Stack
 
@@ -37,7 +38,6 @@ A secure REST API built with **FastAPI, PostgreSQL, SQLAlchemy, and Pydantic v2*
 | Uvicorn | ASGI server |
 | pytest | Automated testing |
 | HTTPX | HTTP testing support |
-| httpx2 | Test-client compatibility dependency |
 
 ## Project Structure
 
@@ -72,16 +72,7 @@ secure-rest-api/
 │   ├── schema.sql
 │   └── seed.sql
 ├── tests/
-│   ├── conftest.py
-│   ├── test_auth.py
-│   ├── test_login.py
-│   ├── test_register.py
-│   ├── test_products.py
-│   ├── test_orders.py
-│   ├── test_role_authorization.py
-│   ├── test_integration_db.py
-│   ├── test_concurrent_inventory.py
-│   └── test_concurrent_order_api.py
+├── postman_collection.json
 ├── .env.example
 ├── .gitignore
 ├── requirements.txt
@@ -188,7 +179,7 @@ ACCESS_TOKEN_EXPIRE_MINUTES=30
 
 The application uses PostgreSQL.
 
-Create a dedicated database and application user. The application database user should have only the permissions required to operate the API.
+Create a dedicated application database and database user. The application user must have the permissions required by the API, including the necessary table and sequence privileges.
 
 Database scripts are provided in:
 
@@ -202,7 +193,7 @@ scripts/seed.sql
 | `schema.sql` | Defines database tables, constraints, indexes, and related schema objects |
 | `seed.sql` | Inserts sample users, products, orders, and other sample data |
 
-**Important:** These scripts contain destructive operations, including table drops and truncation. Review them before execution and use only a dedicated development database.
+**Important:** These scripts contain destructive database operations, including table drops. Review them before execution and use only a dedicated development database.
 
 Never execute these scripts against an existing database containing unrelated or production data. They are not routine startup commands and should not be rerun against an already populated database.
 
@@ -220,7 +211,7 @@ A successful check reports the connected database user, database name, and Postg
 
 This project currently uses SQL scripts and SQLAlchemy ORM metadata rather than Alembic migrations.
 
-Schema changes should be managed through carefully reviewed SQL scripts and corresponding ORM model updates. Before deploying to a fresh environment, verify that the SQL schema and ORM metadata are aligned.
+Schema changes should be managed through carefully reviewed SQL scripts and corresponding ORM model updates. Before provisioning a fresh environment, verify that the SQL schema and ORM metadata are aligned.
 
 The integration-test database creates its tables from SQLAlchemy metadata. Therefore, passing integration tests does not independently verify that `schema.sql` is synchronized with the ORM models.
 
@@ -242,8 +233,8 @@ http://127.0.0.1:8000
 
 FastAPI automatically generates API documentation.
 
-- Swagger UI: `http://127.0.0.1:8000/docs`
-- ReDoc: `http://127.0.0.1:8000/redoc`
+- Swagger UI: http://127.0.0.1:8000/docs
+- ReDoc: http://127.0.0.1:8000/redoc
 
 ### Health Check
 
@@ -259,9 +250,11 @@ Example response:
 }
 ```
 
-The health endpoint is a liveness check. It confirms that the application is responding but does not verify database readiness or connectivity.
+The health endpoint is a liveness check. It confirms that the application is responding but does not verify database readiness.
 
 ## API Endpoints
+
+All protected endpoints require a valid JWT access token.
 
 ### Authentication
 
@@ -269,8 +262,9 @@ The health endpoint is a liveness check. It confirms that the application is res
 |---|---|---|---|
 | POST | `/auth/register` | Register a new user | Not required |
 | POST | `/auth/login` | Authenticate and obtain an access token | Not required |
+| GET | `/auth/me` | Retrieve the authenticated user's profile | Required |
 
-Registration accepts an email address, full name, and password.
+Registration accepts an email address, password, and optional full name.
 
 Login uses OAuth2 password form fields and returns a JWT access token.
 
@@ -309,6 +303,7 @@ Products are returned in ascending ID order to provide deterministic pagination.
 |---|---|---|---|
 | POST | `/orders/` | Create an order | Required |
 | GET | `/orders/` | List accessible orders | Required |
+| GET | `/orders/{order_id}` | Retrieve a specific order | Required |
 | PATCH | `/orders/{order_id}` | Update an order | Required |
 | DELETE | `/orders/{order_id}` | Delete an order | Required |
 
@@ -361,9 +356,9 @@ All product endpoints require authentication.
 - Customers and members can change the quantity of their own pending orders.
 - Customers and members can cancel their own pending orders.
 - Administrators can update orders belonging to any user, subject to permitted status transitions and inventory rules.
-- All three roles can delete eligible orders.
-- Customers and members cannot update or delete another user's orders.
-- Attempts by non-administrators to access another user's order through update or delete endpoints return `404 Not Found`.
+- Orders can be deleted only when their status is `pending` or `cancelled`.
+- Customers and members cannot update or delete another user's order.
+- Attempts by non-administrators to access another user's order through the relevant order endpoints return `404 Not Found`.
 - Order ownership is determined by the authenticated user, not by client-supplied user IDs.
 
 ## Order Status Rules
@@ -401,6 +396,8 @@ Orders can be deleted only when their status is:
 
 Deleting an eligible pending order restores its reserved inventory.
 
+Deleting a cancelled order does not restore inventory again because cancellation has already restored it.
+
 Deleting orders with `paid`, `shipped`, or `delivered` status returns `409 Conflict`.
 
 ## Inventory Management and Concurrency
@@ -430,7 +427,7 @@ When a pending order's quantity changes:
 - Decreasing quantity restores the difference.
 - Insufficient stock causes the update to fail with `409 Conflict`.
 
-When an order is cancelled, its reserved inventory is restored.
+When an eligible order is cancelled, its reserved inventory is restored.
 
 ### Concurrency Protection
 
@@ -475,6 +472,73 @@ The API uses standard HTTP status codes.
 | `422 Unprocessable Entity` | Request validation failed |
 | `500 Internal Server Error` | Unexpected server-side failure |
 
+## Postman API Demonstration
+
+A Postman collection is included in the repository:
+
+```text
+postman_collection.json
+```
+
+It contains nine requests demonstrating the main API workflow:
+
+1. Register User
+2. Login
+3. Get Current User
+4. List Products
+5. Create Order
+6. List Orders
+7. Get Order by ID
+8. Update Order
+9. Delete Order
+
+### Import the Collection
+
+1. Open Postman.
+2. Select **Import**.
+3. Choose `postman_collection.json` from the project directory.
+4. Import the `Secure REST API` collection.
+
+### Configure Collection Variables
+
+Open the collection's **Variables** tab and configure:
+
+| Variable | Value |
+|---|---|
+| `base_url` | `http://127.0.0.1:8000` |
+| `access_token` | Leave empty |
+| `user_id` | Leave empty |
+| `product_id` | Leave empty |
+| `order_id` | Leave empty |
+
+The login request automatically saves the returned JWT access token into the `access_token` collection variable.
+
+The create-order request automatically saves the returned order ID into `order_id`.
+
+### Run the Demonstration
+
+Start the FastAPI application before sending requests.
+
+Run the requests in this order:
+
+1. **Register User:** Creates a demonstration account.
+2. **Login:** Authenticates the account and stores the JWT.
+3. **Get Current User:** Verifies authenticated user information.
+4. **List Products:** Retrieves available products.
+5. **Create Order:** Creates an order using an existing product ID.
+6. **List Orders:** Retrieves the authenticated user's orders.
+7. **Get Order by ID:** Retrieves the newly created order.
+8. **Update Order:** Updates the order, for example by cancelling it.
+9. **Delete Order:** Deletes the eligible order.
+
+Registration can return `409 Conflict` if the demonstration email has already been registered. Use a different email address or an appropriate existing account when repeating the demonstration.
+
+The collection uses the `product_id` variable for product selection. Set it to an existing product ID returned by the product listing request before creating an order.
+
+For a complete demonstration of inventory behavior, compare product stock before creating an order, after creation, and after cancellation. Cancelling an order should restore its reserved inventory. Deleting an already-cancelled order must not restore the inventory a second time.
+
+The collection contains demonstration credentials in its registration and login examples. Do not reuse these credentials for real accounts.
+
 ## Running Tests
 
 Run the complete test suite:
@@ -505,9 +569,10 @@ The automated test suite covers:
 - JWT creation, validation, and expiration
 - Login and registration
 - Authentication dependencies
+- Current-user endpoint
 - Role-based authorization
 - Product endpoints and validation
-- Order creation, listing, updating, and deletion
+- Order creation, listing, retrieval, updating, and deletion
 - Order ownership restrictions
 - Order status transition rules
 - Inventory reservation and restoration
@@ -518,7 +583,7 @@ The automated test suite covers:
 ### Latest Verified Test Result
 
 ```text
-179 passed
+181 passed
 ```
 
 The latest recorded full test run completed successfully.
@@ -544,24 +609,9 @@ The project implements several security controls:
 
 The current JWT implementation uses `python-jose`.
 
-Dependency auditing has identified published security advisories affecting `python-jose` and `ecdsa`. The application explicitly restricts JWT validation to HS256, which mitigates the specific algorithm-confusion condition associated with accepting other algorithms.
+Dependency auditing has identified published security advisories affecting `python-jose` and its transitive dependency `ecdsa`. The application explicitly restricts JWT validation to HS256, which mitigates the specific algorithm-confusion condition associated with accepting other algorithms.
 
 This restriction does not eliminate all dependency risk. Dependency advisories should be reviewed regularly, and the JWT implementation should be reassessed as part of ongoing maintenance.
-
-### Production Recommendations
-
-Before production deployment, consider implementing:
-
-- HTTPS and secure reverse-proxy configuration
-- Managed secret storage and rotation
-- Login rate limiting and abuse protection
-- Centralized logging and monitoring
-- Database backups and recovery procedures
-- A documented token revocation strategy
-- Database connection and pool monitoring
-- Automated dependency vulnerability scanning
-- Separate database roles for application runtime and schema management
-- A formal database migration process
 
 ## Project Scope and Limitations
 
@@ -578,7 +628,7 @@ The current implementation does not include:
 - A dedicated token revocation mechanism
 - Alembic-based database migrations
 
-These capabilities can be considered future improvements.
+These capabilities are outside the current project scope and can be considered future improvements.
 
 ## License
 

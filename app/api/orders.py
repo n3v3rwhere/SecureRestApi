@@ -192,6 +192,41 @@ def list_orders(
     ]
 
 
+@router.get("/{order_id}", response_model=OrderResponse)
+def get_order(
+    order_id: Annotated[int, Path(gt=0)],
+    current_user: Annotated[
+        User,
+        Depends(require_role("customer", "member", "admin")),
+    ],
+    db: Annotated[Session, Depends(get_db)],
+) -> OrderResponse:
+    """
+    Retrieve a specific order.
+
+    Customers and members can retrieve only their own orders.
+    Administrators can retrieve orders belonging to any user.
+    """
+
+    statement = select(Order).where(Order.id == order_id)
+    order = db.scalar(statement)
+
+    if order is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Order not found",
+        )
+
+    # Hide orders belonging to other users.
+    if current_user.role != "admin" and order.user_id != current_user.id:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Order not found",
+        )
+
+    return OrderResponse.model_validate(order)
+
+
 @router.patch("/{order_id}", response_model=OrderResponse)
 def update_order(
     order_id: Annotated[int, Path(gt=0)],

@@ -17,6 +17,9 @@ from app.db.session import get_db
 # Import the User ORM model for creating a spec-based mock.
 from app.models.user import User
 
+# Import the current-user dependency for testing the protected profile endpoint.
+from app.api.deps import get_current_user
+
 # Import the JWT decoder to verify the token returned by login.
 from app.core.security import DUMMY_PASSWORD_HASH, decode_access_token
 
@@ -219,3 +222,61 @@ def test_login_rejects_missing_credentials(client):
 
     # Verify that FastAPI returns a validation error.
     assert response.status_code == 422
+
+
+
+def test_get_me_returns_authenticated_user(client):
+    """
+    Verify that an authenticated user can retrieve their own profile.
+
+    The current-user dependency is overridden to simulate
+    a successfully authenticated user without requiring a real JWT.
+    """
+
+    # Create a mock user representing the authenticated account.
+    user = create_mock_user(42)
+    user.full_name = "Test User"
+
+    # Override the current-user dependency with the mock user.
+    client.app.dependency_overrides[get_current_user] = (
+        lambda: user
+    )
+
+    # Request the authenticated user's profile.
+    response = client.get("/auth/me")
+
+    # Verify that the endpoint returns HTTP 200.
+    assert response.status_code == 200
+
+    # Verify that the response contains the expected public user data.
+    response_data = response.json()
+
+    assert response_data["id"] == 42
+    assert response_data["email"] == "test@example.com"
+    assert response_data["full_name"] == "Test User"
+
+    # Verify that sensitive password data is not exposed.
+    assert "hashed_password" not in response_data
+
+
+def test_get_me_rejects_unauthenticated_request():
+    """
+    Verify that users without a valid access token
+    cannot retrieve the profile endpoint.
+    """
+
+    # Create a separate FastAPI application for this test.
+    app = FastAPI()
+
+    # Register the authentication routes.
+    app.include_router(router)
+
+    # Do not override the authentication dependency.
+    # This ensures that the real authentication check is executed.
+    with TestClient(app) as unauthenticated_client:
+
+        # Request the profile without providing an access token.
+        response = unauthenticated_client.get("/auth/me")
+
+    # Verify that the request is rejected with HTTP 401.
+    assert response.status_code == 401

@@ -20,6 +20,7 @@ from app.core.security import (
     hash_password,
     verify_password,
 )
+from app.api.deps import CurrentUser
 from app.db.session import get_db
 from app.models.user import User
 from app.schemas.token import Token
@@ -167,3 +168,14 @@ def login(
         access_token=access_token,
         token_type="bearer",
     )
+
+
+@router.get("/me", response_model=UserResponse)
+def get_me(current_user: CurrentUser) -> UserResponse:
+    """
+    Return the authenticated user's profile.
+
+    The CurrentUser dependency validates the JWT and retrieves
+    the corresponding user from the database.
+    """
+    return UserResponse.model_validate(current_user)
