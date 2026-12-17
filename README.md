@@ -1,22 +1,24 @@
 # Secure REST API
 
-A secure REST API built with **FastAPI**, **PostgreSQL**, and **SQLAlchemy**. The project implements JWT-based authentication, role-based authorization, and CRUD operations for orders, alongside read-only product endpoints.
+A secure REST API built with **FastAPI, PostgreSQL, SQLAlchemy, and Pydantic v2**. The project implements JWT-based authentication, role-based access control (RBAC), read-only product endpoints, and order management with transactional inventory handling.
 
 ## Features
 
 - User registration and login
 - JWT access-token authentication
-- Password hashing with bcrypt
-- Role-based access control
+- Secure password hashing with bcrypt
+- Role-based authorization (`customer`, `member`, `admin`)
 - User-specific order ownership
-- Administrator access to all orders
+- Administrative access to all orders
 - Order creation, retrieval, updating, and deletion
 - Order status transition validation
+- Atomic inventory reservation and restoration
+- PostgreSQL row-level locking for concurrent inventory operations
 - Read-only product endpoints
 - Product filtering and pagination
-- PostgreSQL database integration
-- Request and response validation with Pydantic v2
-- Automated tests with pytest
+- Request validation and response serialization with Pydantic v2
+- PostgreSQL integration tests
+- Concurrent inventory and order API tests
 - Interactive API documentation
 
 ## Technology Stack
@@ -35,6 +37,7 @@ A secure REST API built with **FastAPI**, **PostgreSQL**, and **SQLAlchemy**. Th
 | Uvicorn | ASGI server |
 | pytest | Automated testing |
 | HTTPX | HTTP testing support |
+| httpx2 | Test-client compatibility dependency |
 
 ## Project Structure
 
@@ -69,6 +72,16 @@ secure-rest-api/
 │   ├── schema.sql
 │   └── seed.sql
 ├── tests/
+│   ├── conftest.py
+│   ├── test_auth.py
+│   ├── test_login.py
+│   ├── test_register.py
+│   ├── test_products.py
+│   ├── test_orders.py
+│   ├── test_role_authorization.py
+│   ├── test_integration_db.py
+│   ├── test_concurrent_inventory.py
+│   └── test_concurrent_order_api.py
 ├── .env.example
 ├── .gitignore
 ├── requirements.txt
@@ -77,9 +90,7 @@ secure-rest-api/
 
 ## Requirements
 
-Before running the project, install:
-
-- Python 3.14 or compatible version
+- Python 3.14 or a compatible Python version
 - PostgreSQL 16
 - Git
 - pip
@@ -103,7 +114,7 @@ cd secure-rest-api
 python3 -m venv .venv
 ```
 
-Activate it:
+Activate the environment.
 
 **macOS / Linux**
 
@@ -111,28 +122,28 @@ Activate it:
 source .venv/bin/activate
 ```
 
-**Windows**
+**Windows PowerShell**
 
 ```powershell
-.venv\Scripts\activate
+.venv\Scripts\Activate.ps1
 ```
 
 ### 3. Install dependencies
 
 ```bash
 python -m pip install --upgrade pip
-pip install -r requirements.txt
+python -m pip install -r requirements.txt
 ```
 
 ## Environment Configuration
 
-Create a `.env` file in the project root:
+Create a local environment file:
 
 ```bash
 cp .env.example .env
 ```
 
-Configure the environment variables:
+Configure the variables in `.env`:
 
 ```dotenv
 APP_NAME=Secure REST API
@@ -144,12 +155,12 @@ DB_NAME=secure_api
 DB_USER=secure_api_user
 DB_PASSWORD=your_database_password
 
-SECRET_KEY=your_strong_secret_key
+SECRET_KEY=your_strong_random_secret_key
 ALGORITHM=HS256
 ACCESS_TOKEN_EXPIRE_MINUTES=30
 ```
 
-Configuration details:
+### Environment Variables
 
 | Variable | Description |
 |---|---|
@@ -157,44 +168,61 @@ Configuration details:
 | `DEBUG` | Enables or disables debug mode |
 | `DB_HOST` | PostgreSQL host |
 | `DB_PORT` | PostgreSQL port |
-| `DB_NAME` | Database name |
+| `DB_NAME` | Application database name |
 | `DB_USER` | Database username |
 | `DB_PASSWORD` | Database password |
 | `SECRET_KEY` | Secret used for JWT signing |
 | `ALGORITHM` | JWT signing algorithm |
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | Access-token lifetime |
 
-**Security notes:**
+### Security Requirements
+
 - Never commit `.env` to version control.
-- Generate a strong, random `SECRET_KEY`.
+- Generate a strong, randomly generated secret key.
 - Do not use example credentials in production.
 - Keep database credentials out of source code.
+- Use HTTPS in production.
+- Restrict database permissions to the minimum required by the application.
 
 ## Database Setup
 
-Create a dedicated PostgreSQL database and application user.
+The application uses PostgreSQL.
 
-The application should connect using a database role with only the privileges required by the API.
+Create a dedicated database and application user. The application database user should have only the permissions required to operate the API.
 
-The SQL scripts are located in:
+Database scripts are provided in:
 
 ```text
 scripts/schema.sql
 scripts/seed.sql
 ```
 
-- `schema.sql` defines the database schema.
-- `seed.sql` inserts sample data.
+| Script | Purpose |
+|---|---|
+| `schema.sql` | Defines database tables, constraints, indexes, and related schema objects |
+| `seed.sql` | Inserts sample users, products, orders, and other sample data |
 
-**Important:** These scripts contain destructive database operations, including table drops and truncation. Review them before execution and use only a dedicated development database. Never run them against a database containing unrelated or production data.
+**Important:** These scripts contain destructive operations, including table drops and truncation. Review them before execution and use only a dedicated development database.
 
-After configuring the database, verify connectivity:
+Never execute these scripts against an existing database containing unrelated or production data. They are not routine startup commands and should not be rerun against an already populated database.
+
+### Database Connectivity Check
+
+After configuring PostgreSQL and the environment variables, run:
 
 ```bash
 python -m scripts.check_db
 ```
 
-A successful connection reports the connected database user, database name, and PostgreSQL version.
+A successful check reports the connected database user, database name, and PostgreSQL version.
+
+### Database Schema Management
+
+This project currently uses SQL scripts and SQLAlchemy ORM metadata rather than Alembic migrations.
+
+Schema changes should be managed through carefully reviewed SQL scripts and corresponding ORM model updates. Before deploying to a fresh environment, verify that the SQL schema and ORM metadata are aligned.
+
+The integration-test database creates its tables from SQLAlchemy metadata. Therefore, passing integration tests does not independently verify that `schema.sql` is synchronized with the ORM models.
 
 ## Running the Application
 
@@ -204,15 +232,15 @@ Start the development server:
 uvicorn app.main:app --reload
 ```
 
-The API will be available at:
+The API is available at:
 
 ```text
 http://127.0.0.1:8000
 ```
 
-### API Documentation
+### Interactive API Documentation
 
-FastAPI provides interactive documentation:
+FastAPI automatically generates API documentation.
 
 - Swagger UI: `http://127.0.0.1:8000/docs`
 - ReDoc: `http://127.0.0.1:8000/redoc`
@@ -231,6 +259,8 @@ Example response:
 }
 ```
 
+The health endpoint is a liveness check. It confirms that the application is responding but does not verify database readiness or connectivity.
+
 ## API Endpoints
 
 ### Authentication
@@ -238,11 +268,13 @@ Example response:
 | Method | Endpoint | Description | Authentication |
 |---|---|---|---|
 | POST | `/auth/register` | Register a new user | Not required |
-| POST | `/auth/login` | Authenticate and obtain a JWT | Not required |
+| POST | `/auth/login` | Authenticate and obtain an access token | Not required |
 
-Registration requires an email address, full name, and password.
+Registration accepts an email address, full name, and password.
 
-Login uses OAuth2 password form fields and returns an access token.
+Login uses OAuth2 password form fields and returns a JWT access token.
+
+Duplicate registration emails return `409 Conflict`.
 
 ### Products
 
@@ -255,7 +287,7 @@ Product endpoints are read-only.
 
 #### Product Filtering and Pagination
 
-The product listing endpoint supports the following query parameters:
+The product listing endpoint supports:
 
 | Parameter | Default | Constraints | Description |
 |---|---:|---|---|
@@ -266,10 +298,10 @@ The product listing endpoint supports the following query parameters:
 Example:
 
 ```http
-GET /products/?limit=10&offset=0&category=electronics
+GET /products/?limit=10&offset=0&category=Electronics
 ```
 
-The API returns products in deterministic ID order.
+Products are returned in ascending ID order to provide deterministic pagination.
 
 ### Orders
 
@@ -293,40 +325,44 @@ Example:
 GET /orders/?limit=20&offset=0
 ```
 
-Orders are returned in descending creation-time order, with the order ID used as a secondary sort key.
+Orders are returned in descending creation-time order, using the order ID as a secondary sort key.
 
 ## Authentication and Authorization
 
 The API uses JSON Web Tokens (JWT) for authentication.
 
-After successful login, the client receives an access token. Include that token in subsequent authenticated requests:
+After successful login, the client receives an access token. Include it in subsequent authenticated requests:
 
 ```http
 Authorization: Bearer <access_token>
 ```
 
-The API validates the token and identifies the current user before allowing access to protected endpoints.
+The API validates the token and retrieves the current user from the database before granting access to protected endpoints.
+
+This database lookup ensures that authorization uses the user's current account and role information.
 
 ### User Roles
 
 The application supports three roles:
 
-| Role | Description |
+| Role | Permissions |
 |---|---|
-| `customer` | Can manage their own orders |
-| `member` | Can manage their own orders |
-| `admin` | Has administrative access to orders |
+| `customer` | Create and manage their own orders |
+| `member` | Create and manage their own orders |
+| `admin` | Administrative access to orders belonging to all users |
 
-Product endpoints require authentication.
+All product endpoints require authentication.
 
 ### Order Ownership and Permissions
 
-- Customers and members can create orders and access only their own orders.
-- Administrators can access orders belonging to all users.
-- Customers and members can update the quantity of their own pending orders.
+- Customers and members can create orders.
+- Customers and members can list and access only their own orders.
+- Administrators can list and access orders belonging to all users.
+- Customers and members can change the quantity of their own pending orders.
 - Customers and members can cancel their own pending orders.
-- Administrators can update orders belonging to any user, subject to the permitted status transitions.
-- All three roles can delete orders, but customers and members can delete only their own orders.
+- Administrators can update orders belonging to any user, subject to permitted status transitions and inventory rules.
+- All three roles can delete eligible orders.
+- Customers and members cannot update or delete another user's orders.
 - Attempts by non-administrators to access another user's order through update or delete endpoints return `404 Not Found`.
 - Order ownership is determined by the authenticated user, not by client-supplied user IDs.
 
@@ -342,7 +378,7 @@ Supported statuses:
 
 ### Administrator Status Transitions
 
-| Current status | Allowed next statuses |
+| Current Status | Allowed Next Statuses |
 |---|---|
 | `pending` | `paid`, `cancelled` |
 | `paid` | `shipped`, `cancelled` |
@@ -350,9 +386,59 @@ Supported statuses:
 | `delivered` | None |
 | `cancelled` | None |
 
-Customers and members can cancel their own pending orders but cannot perform other status transitions. They can update quantities only while an order is pending.
+Customers and members can cancel their own pending orders but cannot perform other status transitions.
 
-Administrators can update quantities and perform only the transitions listed above.
+Customers and members can change order quantities only while an order is pending.
+
+Administrators can change quantities and perform only the status transitions defined above.
+
+### Order Deletion Rules
+
+Orders can be deleted only when their status is:
+
+- `pending`
+- `cancelled`
+
+Deleting an eligible pending order restores its reserved inventory.
+
+Deleting orders with `paid`, `shipped`, or `delivered` status returns `409 Conflict`.
+
+## Inventory Management and Concurrency
+
+Inventory management is implemented transactionally to prevent overselling.
+
+### Order Creation
+
+When an order is created:
+
+1. The API locks the corresponding product row using PostgreSQL `SELECT ... FOR UPDATE`.
+2. It checks the available stock.
+3. It rejects the request if insufficient stock is available.
+4. It decreases product stock by the requested quantity.
+5. It creates the order.
+6. It commits the transaction.
+
+The inventory update and order creation occur within the same database transaction.
+
+If an operation fails, the transaction is rolled back.
+
+### Order Updates
+
+When a pending order's quantity changes:
+
+- Increasing quantity reserves additional stock.
+- Decreasing quantity restores the difference.
+- Insufficient stock causes the update to fail with `409 Conflict`.
+
+When an order is cancelled, its reserved inventory is restored.
+
+### Concurrency Protection
+
+PostgreSQL row-level locking serializes concurrent inventory modifications for the same product.
+
+This prevents two concurrent order requests from successfully reserving the same available stock.
+
+The test suite includes PostgreSQL-backed concurrency tests that exercise inventory locking and simultaneous order creation.
 
 ## Request Validation
 
@@ -369,6 +455,7 @@ Validation includes:
 - Valid order status values
 - Rejection of unexpected fields in order creation and update requests
 - Rejection of explicit null values for order update fields
+- Validation of pagination parameters
 
 Invalid requests return appropriate HTTP validation errors.
 
@@ -384,13 +471,13 @@ The API uses standard HTTP status codes.
 | `401 Unauthorized` | Missing or invalid authentication |
 | `403 Forbidden` | Authenticated user is not permitted to perform the operation |
 | `404 Not Found` | Requested resource does not exist or is not accessible |
-| `409 Conflict` | Resource conflict, such as duplicate registration email |
+| `409 Conflict` | Resource conflict, such as duplicate registration email or insufficient inventory |
 | `422 Unprocessable Entity` | Request validation failed |
 | `500 Internal Server Error` | Unexpected server-side failure |
 
 ## Running Tests
 
-Run the complete automated test suite:
+Run the complete test suite:
 
 ```bash
 python -m pytest -v
@@ -402,22 +489,39 @@ Run an individual test module:
 python -m pytest tests/test_auth.py -v
 ```
 
-The test suite covers:
+The integration and concurrency tests use a separate PostgreSQL test database named `secure_api_test`.
 
-- User and product schemas
-- Order schemas and validation
+The test fixtures verify the configured database name before creating or dropping test tables. Ensure this dedicated test database exists and is owned by the configured application database user before running the complete suite.
+
+**Never configure the test database to point to a production or unrelated database.**
+
+### Test Coverage
+
+The automated test suite covers:
+
+- User, product, and order schemas
 - Database session configuration
 - Password hashing and verification
-- JWT creation and validation
+- JWT creation, validation, and expiration
 - Login and registration
 - Authentication dependencies
 - Role-based authorization
-- Product endpoints
-- Order CRUD operations
+- Product endpoints and validation
+- Order creation, listing, updating, and deletion
 - Order ownership restrictions
 - Order status transition rules
+- Inventory reservation and restoration
+- PostgreSQL database integration
+- Database row-level locking
+- Concurrent order creation and inventory consistency
 
-**Latest verified test result:** 142 tests passed.
+### Latest Verified Test Result
+
+```text
+179 passed
+```
+
+The latest recorded full test run completed successfully.
 
 ## Security Considerations
 
@@ -425,32 +529,56 @@ The project implements several security controls:
 
 - Passwords are hashed rather than stored in plaintext.
 - Passwords exceeding bcrypt's 72-byte input limit are rejected.
-- JWTs are signed using a configurable secret key and algorithm.
+- JWTs are signed using a configurable secret key.
+- JWT validation explicitly restricts the accepted signing algorithm to HS256.
 - Access tokens have a configurable expiration time.
 - Protected endpoints require valid authentication.
 - Role-based authorization restricts administrative operations.
 - Order ownership is checked against the authenticated user.
 - Request payloads are validated before database operations.
-- Database access uses environment-based credentials.
+- Inventory changes are protected by database transactions and row-level locks.
+- Database credentials are loaded through environment-based configuration.
 - Product endpoints do not expose write operations.
 
-For production deployment, additional measures should include HTTPS, secret management, rate limiting, monitoring, database backups, and a documented token revocation strategy.
+### Dependency Security
+
+The current JWT implementation uses `python-jose`.
+
+Dependency auditing has identified published security advisories affecting `python-jose` and `ecdsa`. The application explicitly restricts JWT validation to HS256, which mitigates the specific algorithm-confusion condition associated with accepting other algorithms.
+
+This restriction does not eliminate all dependency risk. Dependency advisories should be reviewed regularly, and the JWT implementation should be reassessed as part of ongoing maintenance.
+
+### Production Recommendations
+
+Before production deployment, consider implementing:
+
+- HTTPS and secure reverse-proxy configuration
+- Managed secret storage and rotation
+- Login rate limiting and abuse protection
+- Centralized logging and monitoring
+- Database backups and recovery procedures
+- A documented token revocation strategy
+- Database connection and pool monitoring
+- Automated dependency vulnerability scanning
+- Separate database roles for application runtime and schema management
+- A formal database migration process
 
 ## Project Scope and Limitations
 
-This project focuses on authentication, authorization, database integration, request validation, and order management.
+The project focuses on authentication, authorization, database integration, validation, inventory consistency, and order management.
 
 The current implementation does not include:
 
 - Payment processing
-- Inventory reservation or automatic stock deduction
-- Refresh tokens
+- JWT refresh tokens
 - Password reset workflows
 - Email verification
 - Rate limiting
 - A frontend application
+- A dedicated token revocation mechanism
+- Alembic-based database migrations
 
-These features can be considered future improvements.
+These capabilities can be considered future improvements.
 
 ## License
 
