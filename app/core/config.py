@@ -21,7 +21,7 @@ class Settings(BaseSettings):
 
     # PostgreSQL connection configuration
     DB_HOST: str = "localhost"
-    DB_PORT: int = 5432
+    DB_PORT: int = Field(default=5432, ge=1, le=65535)
     DB_NAME: str = "secure_api"
     DB_USER: str = "secure_api_user"
 
